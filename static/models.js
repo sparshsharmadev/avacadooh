@@ -372,15 +372,18 @@
     head.className = "model-card-head";
     const title = document.createElement("strong");
     title.textContent = item.label;
-    const badge = document.createElement("span");
-    badge.className = installed?.loaded ? "model-badge loaded" : installed ? "model-badge ready" : "model-badge";
-    badge.textContent = installed?.loaded ? "In memory" : installed ? "Installed" : item.size;
-    head.append(title, badge);
+    head.appendChild(title);
+
+    if (installed?.loaded || installed || item.supports_vision) {
+      const badge = document.createElement("span");
+      badge.className = installed?.loaded ? "model-badge loaded" : "model-badge";
+      badge.textContent = installed?.loaded ? "In memory" : installed ? "Installed" : "Vision";
+      head.appendChild(badge);
+    }
 
     const meta = document.createElement("small");
     meta.textContent = [
       item.id,
-      item.supports_vision ? "Vision + Text" : "Text",
       installed?.size || item.size,
       item.note || null,
     ].filter(Boolean).join(" · ");
@@ -408,7 +411,7 @@
     } else {
       const dlBtn = document.createElement("button");
       dlBtn.type = "button";
-      dlBtn.className = "models-action-btn";
+      dlBtn.className = "models-action-btn secondary";
       dlBtn.textContent = progress || "Download";
       dlBtn.disabled = Boolean(progress);
       dlBtn.addEventListener("click", () => downloadAndLoadModel(item.id));
