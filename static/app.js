@@ -113,6 +113,8 @@
   }
 
   let detectedBackend = { base: "", mode: "avacadooh" };
+  let setupStatus = "";
+  let setupPollTimer = null;
 
   function getApiBase() {
     const custom = (state.serverUrl || "").trim().replace(/\/+$/, "");
@@ -1269,7 +1271,9 @@
     els.selectedModelStatus.classList.toggle("needs-attention", status === "Offline" || status === "Not installed");
 
     let notice = "";
-    if (connection === "offline") {
+    if (connection === "offline" && setupStatus && setupStatus !== "ready") {
+      notice = setupStatus;
+    } else if (connection === "offline") {
       notice = "Ollama is offline. Start Ollama (ollama serve), then check again.";
     } else if (connection === "disconnected") {
       const isHostedWeb = window.location.protocol.startsWith("http") &&
@@ -1354,7 +1358,12 @@
       const resolved = await resolveBackend();
       detectedBackend = { base: resolved.base, mode: resolved.mode };
       const data = resolved.data;
+      setupStatus = data.setup_status || "";
       connection = data.ollama_reachable ? "online" : "offline";
+      clearTimeout(setupPollTimer);
+      if (connection === "offline" && setupStatus && setupStatus !== "ready" && !setupStatus.startsWith("Setup failed")) {
+        setupPollTimer = setTimeout(() => checkHealth(), 2000);
+      }
       if (Array.isArray(data.models) && data.models.length > 0) {
         const nextCatalog = {};
         for (const model of data.models) {

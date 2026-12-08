@@ -48,6 +48,8 @@
     ramExact: false,
     threads: navigator.hardwareConcurrency || null,
   };
+  let setupStatus = "";
+  let setupPollTimer = null;
   const downloadState = new Map();
   let toastTimer = null;
 
@@ -252,7 +254,9 @@
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     const isHttps = window.location.protocol === "https:";
     let msg = "";
-    if (isMobile && isHttps) {
+    if (connection === "offline" && setupStatus && setupStatus !== "ready") {
+      msg = setupStatus;
+    } else if (isMobile && isHttps) {
       msg = "On phone Safari/Chrome, open http://<YOUR-PC-IP>:7860/models directly over Wi-Fi (start Avacadooh on your laptop with HOST=0.0.0.0 PORT=7860) so HTTPS doesn't block local LAN requests.";
     } else if (isHttps) {
       msg = `No local server detected. Run the Avacadooh app or start Ollama with: OLLAMA_ORIGINS=${window.location.origin} ollama serve`;
@@ -270,7 +274,12 @@
     try {
       const resolved = await resolveBackend();
       detectedBackend = { base: resolved.base, mode: resolved.mode };
+      setupStatus = resolved.data.setup_status || "";
       connection = resolved.data.ollama_reachable ? "online" : "offline";
+      clearTimeout(setupPollTimer);
+      if (connection === "offline" && setupStatus && setupStatus !== "ready" && !setupStatus.startsWith("Setup failed")) {
+        setupPollTimer = setTimeout(() => refreshHealth(), 2000);
+      }
       if (resolved.data.system_ram_gb) {
         systemSpec.ramGb = resolved.data.system_ram_gb;
         systemSpec.ramExact = true;

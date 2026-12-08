@@ -13,9 +13,12 @@ use std::{
     collections::HashSet,
     env,
     net::SocketAddr,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::RwLock};
 
 const APP_NAME: &str = "Avacadooh";
 const FALLBACK_DEFAULT_MODEL: &str = "gemma3:1b-it-qat";
@@ -50,6 +53,7 @@ struct DiscoveredModel {
 struct AppState {
     client: reqwest::Client,
     ollama_base: String,
+    setup_status: Arc<RwLock<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -416,6 +420,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         .map(|n| n.get() as u64)
         .unwrap_or(4);
 
+    let setup_status = state.setup_status.read().await.clone();
+
     Json(json!({
         "app": APP_NAME,
         "ollama_reachable": reachable,
@@ -426,6 +432,7 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "models": discovered,
         "system_ram_gb": system_ram_gb,
         "cpu_threads": cpu_threads,
+        "setup_status": setup_status,
     }))
 }
 
@@ -647,12 +654,13 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn parse_args() -> (String, u16) {
+fn parse_args() -> (String, u16, bool) {
     let mut host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut port: u16 = env::var("PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(7860);
+    let mut no_open = env::var("AVACADOOH_NO_OPEN").is_ok();
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -669,15 +677,193 @@ fn parse_args() -> (String, u16) {
                     port = p;
                 }
             }
+            "--no-open" => {
+                no_open = true;
+            }
             _ => {}
         }
     }
-    (host, port)
+    (host, port, no_open)
+}
+
+async fn ollama_ping(client: &reqwest::Client, ollama_base: &str) -> bool {
+    client
+        .get(format!("{ollama_base}/api/tags"))
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+fn find_ollama_binary() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app) = env::var("LOCALAPPDATA") {
+            let p = PathBuf::from(local_app).join("Programs").join("Ollama").join("ollama.exe");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        return Command::new("where")
+            .arg("ollama.exe")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|s| PathBuf::from(s.trim())));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(home) = env::var("HOME") {
+            let local = PathBuf::from(home).join(".local/share/avacadooh/bin/ollama");
+            if local.exists() {
+                return Some(local);
+            }
+        }
+        for candidate in ["/usr/local/bin/ollama", "/usr/bin/ollama"] {
+            let p = PathBuf::from(candidate);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        Command::new("which")
+            .arg("ollama")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|s| PathBuf::from(s.trim())))
+    }
+}
+
+fn spawn_ollama_serve(bin: &PathBuf) {
+    let mut cmd = Command::new(bin);
+    cmd.arg("serve")
+        .env("OLLAMA_ORIGINS", "*")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = cmd.spawn();
+}
+
+async fn install_ollama_portable(client: &reqwest::Client) -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let installer_path = env::temp_dir().join("OllamaSetup.exe");
+        let resp = client
+            .get("https://ollama.com/download/OllamaSetup.exe")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to download OllamaSetup.exe: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Ollama download HTTP {}", resp.status()));
+        }
+        let bytes = resp.bytes().await.map_err(|e| format!("Download error: {e}"))?;
+        tokio::fs::write(&installer_path, &bytes)
+            .await
+            .map_err(|e| format!("Failed to write installer: {e}"))?;
+
+        let installer_clone = installer_path.clone();
+        let status = tokio::task::spawn_blocking(move || {
+            Command::new(&installer_clone).arg("/SILENT").status()
+        })
+        .await
+        .map_err(|e| format!("Installer join error: {e}"))?
+        .map_err(|e| format!("Installer failed: {e}"))?;
+        if !status.success() {
+            return Err(format!("Ollama installer exited with {status}"));
+        }
+        return find_ollama_binary().ok_or_else(|| "Ollama installed but binary not found".to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = client;
+        let home = env::var("HOME").map_err(|_| "HOME not set".to_string())?;
+        let base_dir = PathBuf::from(home).join(".local/share/avacadooh");
+        tokio::fs::create_dir_all(&base_dir)
+            .await
+            .map_err(|e| format!("Failed to create dir: {e}"))?;
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
+        let url = format!("https://ollama.com/download/ollama-linux-{arch}.tgz");
+        let script = format!("curl -fsSL '{url}' | tar -xz -C '{}'", base_dir.display());
+        let status = tokio::task::spawn_blocking(move || {
+            Command::new("sh").args(["-c", &script]).status()
+        })
+        .await
+        .map_err(|e| format!("Install join error: {e}"))?
+        .map_err(|e| format!("Failed to install Ollama: {e}"))?;
+        if !status.success() {
+            return Err(format!("Ollama download/extract failed ({status})"));
+        }
+        find_ollama_binary().ok_or_else(|| "Ollama extracted but binary not found".to_string())
+    }
+}
+
+async fn ensure_ollama_ready(
+    client: reqwest::Client,
+    ollama_base: String,
+    setup_status: Arc<RwLock<String>>,
+) {
+    if ollama_ping(&client, &ollama_base).await {
+        *setup_status.write().await = "ready".to_string();
+        return;
+    }
+
+    if let Some(bin) = find_ollama_binary() {
+        *setup_status.write().await = "Starting Ollama…".to_string();
+        spawn_ollama_serve(&bin);
+    } else {
+        *setup_status.write().await = "Installing Ollama (first-time setup)…".to_string();
+        match install_ollama_portable(&client).await {
+            Ok(bin) => {
+                *setup_status.write().await = "Starting Ollama…".to_string();
+                spawn_ollama_serve(&bin);
+            }
+            Err(err) => {
+                *setup_status.write().await = format!("Setup failed: {err}");
+                return;
+            }
+        }
+    }
+
+    for _ in 0..30 {
+        if ollama_ping(&client, &ollama_base).await {
+            *setup_status.write().await = "ready".to_string();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    *setup_status.write().await = "Ollama took too long to start".to_string();
+}
+
+fn open_app_window(url: &str) {
+    let app_arg = format!("--app={url}");
+    #[cfg(target_os = "windows")]
+    {
+        for browser in [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ] {
+            if PathBuf::from(browser).exists() && Command::new(browser).arg(&app_arg).spawn().is_ok() {
+                return;
+            }
+        }
+        let _ = Command::new("cmd").args(["/c", "start", "", url]).spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        for browser in ["google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"] {
+            if Command::new(browser).arg(&app_arg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+                return;
+            }
+        }
+        let _ = Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
 }
 
 #[tokio::main]
 async fn main() {
-    let (host, port) = parse_args();
+    let (host, port, no_open) = parse_args();
     let ollama_base = env::var("OLLAMA_HOST")
         .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string())
         .trim_end_matches('/')
@@ -688,9 +874,21 @@ async fn main() {
         .build()
         .expect("failed to build HTTP client");
 
+    let setup_status = Arc::new(RwLock::new("Starting…".to_string()));
+    if env::var("AVACADOOH_NO_AUTO_OLLAMA").is_err() {
+        tokio::spawn(ensure_ollama_ready(
+            client.clone(),
+            ollama_base.clone(),
+            Arc::clone(&setup_status),
+        ));
+    } else {
+        *setup_status.write().await = "ready".to_string();
+    }
+
     let state = AppState {
         client,
         ollama_base: ollama_base.clone(),
+        setup_status,
     };
     let app = build_router(state);
 
@@ -701,7 +899,12 @@ async fn main() {
         .await
         .expect("failed to bind TCP listener");
 
-    println!("🥑 {APP_NAME} running at http://{addr} (Ollama: {ollama_base})");
+    let open_host = if host == "0.0.0.0" { "127.0.0.1" } else { host.as_str() };
+    let local_url = format!("http://{open_host}:{port}");
+    println!("🥑 {APP_NAME} running at {local_url} (Ollama: {ollama_base})");
+    if !no_open {
+        open_app_window(&local_url);
+    }
 
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
@@ -792,6 +995,7 @@ mod tests {
         let state = AppState {
             client: reqwest::Client::new(),
             ollama_base,
+            setup_status: Arc::new(RwLock::new("ready".to_string())),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
