@@ -322,8 +322,8 @@
       }
       await refreshHealth();
       showToast(`${modelId} ready in memory`);
-    } catch {
-      showToast("Failed to load model");
+    } catch (err) {
+      showToast(err?.message || "Failed to load model");
     }
   }
 
