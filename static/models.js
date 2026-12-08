@@ -168,7 +168,7 @@
   }
 
   async function probeAvacadooh(base) {
-    const res = await fetchWithTimeout(`${base}/api/health`);
+    const res = await fetchWithTimeout(`${base}/api/health`, {}, 6000);
     if (!res.ok) throw new Error("Not Avacadooh");
     const ct = res.headers.get("content-type") || "";
     if (!ct.includes("application/json")) throw new Error("Not JSON");

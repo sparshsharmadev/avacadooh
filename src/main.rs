@@ -369,24 +369,28 @@ fn detect_system_ram_gb() -> Option<u64> {
         }
     }
     #[cfg(target_os = "windows")]
-    if let Ok(out) = std::process::Command::new("wmic")
-        .args(["ComputerSystem", "get", "TotalPhysicalMemory", "/value"])
-        .output()
     {
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            if let Some(val) = line.strip_prefix("TotalPhysicalMemory=") {
-                if let Ok(bytes) = val.trim().parse::<u64>() {
-                    return Some((bytes + 536_870_911) / 1_073_741_824);
-                }
-            }
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut memory = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // The structure is writable and Windows requires its size in dwLength.
+        if unsafe { GlobalMemoryStatusEx(&mut memory) } != 0 {
+            return Some((memory.ullTotalPhys + 536_870_911) / 1_073_741_824);
         }
     }
     None
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<Value> {
-    let (reachable, raw_models, error) =
-        fetch_installed_models(&state.client, &state.ollama_base).await;
+    let (setup_status, setup_in_progress) = state.setup.as_ref()
+        .map_or_else(|| ("ready".into(), false), |setup| setup.status());
+    let (reachable, raw_models, error) = if setup_in_progress {
+        (false, Vec::new(), None)
+    } else {
+        fetch_installed_models(&state.client, &state.ollama_base).await
+    };
     let loaded = if reachable {
         fetch_loaded_models(&state.client, &state.ollama_base).await
     } else {
@@ -429,9 +433,6 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
     let cpu_threads = std::thread::available_parallelism()
         .map(|n| n.get() as u64)
         .unwrap_or(4);
-
-    let (setup_status, setup_in_progress) = state.setup.as_ref()
-        .map_or_else(|| ("ready".into(), false), |setup| setup.status());
 
     Json(json!({
         "app": APP_NAME,

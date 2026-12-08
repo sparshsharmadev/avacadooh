@@ -87,14 +87,14 @@ jobs:
           $app = Start-Process -FilePath ".\avacadooh-windows-x86_64.exe" -ArgumentList "--no-open", "--port", "17860" -PassThru
           try {
             $health = $null
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            for ($attempt = 0; $attempt -lt 8; $attempt++) {
               if ($app.HasExited) { throw "Avacadooh exited with code $($app.ExitCode)" }
-              try {
-                $health = Invoke-RestMethod "http://127.0.0.1:17860/api/health" -TimeoutSec 2
+              $response = & curl.exe --noproxy "*" --max-time 8 --fail --silent --show-error "http://127.0.0.1:17860/api/health"
+              if ($LASTEXITCODE -eq 0) {
+                $health = $response | ConvertFrom-Json
                 break
-              } catch {
-                Start-Sleep -Milliseconds 500
               }
+              Start-Sleep -Milliseconds 500
             }
             if ($health.app -ne "Avacadooh") { throw "Avacadooh health endpoint did not respond" }
           } finally {
