@@ -478,6 +478,10 @@ fn add_cors_headers(resp: &mut Response) {
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static("Content-Type"),
     );
+    headers.insert(
+        header::HeaderName::from_static("access-control-allow-private-network"),
+        HeaderValue::from_static("true"),
+    );
 }
 
 fn build_router(state: AppState) -> Router {
