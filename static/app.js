@@ -3,24 +3,27 @@
   const MODEL_4B = "gemma3:4b-it-qat";
   const STORAGE_KEY = "avacadooh.state.v7";
 
-  const FALLBACK_MODELS = {
-    [DEFAULT_MODEL]: {
-      id: DEFAULT_MODEL,
-      label: "Gemma 3 1B",
-      size: "1.0 GB",
-      supports_vision: false,
-      loaded: false,
-    },
-    [MODEL_4B]: {
-      id: MODEL_4B,
-      label: "Gemma 3 4B",
-      size: "4.0 GB",
-      supports_vision: true,
-      loaded: false,
-    },
-  };
+  const DOWNLOADABLE_MODELS = [
+    { id: "gemma3:1b-it-qat", label: "Gemma 3 1B", ramGb: 8, size: "1.0 GB", sizeGb: 1.0, supports_vision: false },
+    { id: "deepseek-r1:1.5b", label: "DeepSeek-R1 1.5B", ramGb: 8, size: "1.1 GB", sizeGb: 1.1, supports_vision: false },
+    { id: "qwen3:1.7b", label: "Qwen 3 1.7B", ramGb: 8, size: "1.4 GB", sizeGb: 1.4, supports_vision: false },
+    { id: "qwen2.5-coder:3b", label: "Qwen 2.5 Coder 3B", ramGb: 8, size: "1.9 GB", sizeGb: 1.9, supports_vision: false },
+    { id: "llama3.2:3b", label: "Llama 3.2 3B", ramGb: 8, size: "2.0 GB", sizeGb: 2.0, supports_vision: false },
+    { id: "gemma3:4b-it-qat", label: "Gemma 3 4B", ramGb: 8, size: "4.0 GB", sizeGb: 4.0, supports_vision: true },
+    { id: "mistral:7b", label: "Mistral 7B", ramGb: 16, size: "4.1 GB", sizeGb: 4.1, supports_vision: false },
+    { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", ramGb: 16, size: "4.7 GB", sizeGb: 4.7, supports_vision: false },
+    { id: "llama3.1:8b", label: "Llama 3.1 8B", ramGb: 16, size: "4.9 GB", sizeGb: 4.9, supports_vision: false },
+    { id: "deepseek-r1:8b", label: "DeepSeek-R1 8B", ramGb: 16, size: "4.9 GB", sizeGb: 4.9, supports_vision: false },
+    { id: "qwen3:8b", label: "Qwen 3 8B", ramGb: 16, size: "5.2 GB", sizeGb: 5.2, supports_vision: false },
+    { id: "gemma2:9b", label: "Gemma 2 9B", ramGb: 16, size: "5.4 GB", sizeGb: 5.4, supports_vision: false },
+    { id: "gemma3:12b", label: "Gemma 3 12B", ramGb: 32, size: "8.1 GB", sizeGb: 8.1, supports_vision: true },
+    { id: "qwen3:14b", label: "Qwen 3 14B", ramGb: 32, size: "9.3 GB", sizeGb: 9.3, supports_vision: false },
+    { id: "gemma3:27b", label: "Gemma 3 27B", ramGb: 32, size: "17 GB", sizeGb: 17.0, supports_vision: true },
+    { id: "qwen3:32b", label: "Qwen 3 32B", ramGb: 32, size: "20 GB", sizeGb: 20.0, supports_vision: false },
+  ];
 
-  let modelCatalog = { ...FALLBACK_MODELS };
+  let modelCatalog = {};
+  const downloadState = new Map();
   let activeController = null;
   let modelActivity = null;
   let connection = "checking";
@@ -84,6 +87,8 @@
     cherryPulse: document.getElementById("cherryPulse"),
     messages: document.getElementById("messages"),
     quickChips: document.getElementById("quickChips"),
+    emptyDownloadPanel: document.getElementById("emptyDownloadPanel"),
+    emptyDownloadList: document.getElementById("emptyDownloadList"),
     toast: document.getElementById("toast"),
     attachmentBar: document.getElementById("attachmentBar"),
     chatForm: document.getElementById("chatForm"),
@@ -432,36 +437,46 @@
     return match ? match.id : MODEL_4B;
   }
 
+  function sortedInstalledModels() {
+    return Object.values(modelCatalog).sort((a, b) => (a.size_bytes || 0) - (b.size_bytes || 0));
+  }
+
   function findLightModelId() {
+    const installed = sortedInstalledModels();
+    if (!installed.length) return "";
     if (modelCatalog[DEFAULT_MODEL]) return DEFAULT_MODEL;
-    const first = Object.values(modelCatalog)[0];
-    return first ? first.id : DEFAULT_MODEL;
+    return installed[0].id;
   }
 
   function updateModelUI() {
     const chat = getActiveChat();
     const fallbackId = findLightModelId();
     const modelId = modelCatalog[chat.model] ? chat.model : fallbackId;
-    chat.model = modelId;
-    const meta = modelCatalog[modelId] || { label: modelId, supports_vision: false };
+    if (modelId) chat.model = modelId;
+    const meta = modelId ? modelCatalog[modelId] : null;
 
-    const modelName = meta.label || modelId;
+    const modelName = meta
+      ? (meta.label || modelId)
+      : (connection === "online" ? "No models" : connection === "checking" ? "Checking…" : "Connect Ollama");
     els.tuneModelBadge.textContent = modelName;
     els.selectedModel.textContent = modelName;
-    els.modelTrigger.setAttribute("aria-label", "Select model, " + modelName + " active");
+    els.modelTrigger.setAttribute("aria-label", "Select model, " + modelName);
     renderModelOptions();
+    renderEmptyDownloadPanel();
     renderModelStatus();
-    els.thinkHarderSwitch.setAttribute("aria-checked", String(modelId !== fallbackId && Object.keys(modelCatalog).length > 1 ? true : modelId === MODEL_4B));
+    els.thinkHarderSwitch.setAttribute("aria-checked", String(Boolean(modelId && modelId !== fallbackId && Object.keys(modelCatalog).length > 1)));
 
     const ctx = state.numCtx || 2048;
     els.ctx2kBtn.classList.toggle("active", ctx === 2048);
     els.ctx4kBtn.classList.toggle("active", ctx === 4096);
 
-    els.promptInput.placeholder = meta.supports_vision
-      ? `Ask ${modelName} (or drop an image)`
-      : `Ask ${modelName} anything`;
+    els.promptInput.placeholder = !meta
+      ? (connection === "online" ? "Download a model below to start chatting" : "Connect Ollama to start chatting")
+      : meta.supports_vision
+        ? `Ask ${modelName} (or drop an image)`
+        : `Ask ${modelName} anything`;
 
-    if (!meta.supports_vision && pendingImages.length > 0) {
+    if (meta && !meta.supports_vision && pendingImages.length > 0) {
       pendingImages = [];
       renderAttachments();
     }
@@ -1015,13 +1030,153 @@
   }
 
   function modelStatus(modelId) {
+    if (!modelId) {
+      if (connection === "checking") return "Checking…";
+      return connection === "online" ? "No models" : "Offline";
+    }
     if (modelActivity?.modelId === modelId) return modelActivity.phase;
     if (connection === "checking") return "Checking…";
     if (connection !== "online") return "Offline";
     const model = modelCatalog[modelId];
+    if (!model) return "Not installed";
     if (model.loaded) return "In memory";
     if (model.installed === false) return "Not installed";
     return "Ready";
+  }
+
+  async function loadModelIntoRam(modelId) {
+    if (!modelId) return;
+    modelActivity = { modelId, phase: "Loading…" };
+    renderModelStatus();
+    try {
+      if (detectedBackend.mode === "ollama") {
+        await unloadOtherModel(modelId);
+        await fetch(`${getApiBase()}/api/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: modelId,
+            prompt: "",
+            stream: false,
+            keep_alive: "5m",
+            options: { num_ctx: state.numCtx || 2048 },
+          }),
+        });
+      } else {
+        await fetch(`${getApiBase()}/api/load`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: modelId }),
+        });
+      }
+    } finally {
+      modelActivity = null;
+    }
+  }
+
+  async function downloadAndLoadModel(modelId) {
+    if (downloadState.has(modelId) || connection !== "online") return;
+    downloadState.set(modelId, "Starting…");
+    renderModelOptions();
+    renderEmptyDownloadPanel();
+
+    try {
+      const payload = detectedBackend.mode === "ollama"
+        ? { name: modelId, stream: true }
+        : { name: modelId };
+      const res = await fetch(`${getApiBase()}/api/pull`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(errData.error || `Download failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const handlePullLine = (line) => {
+        if (!line.trim()) return;
+        const parsed = JSON.parse(line);
+        if (parsed.error) throw new Error(parsed.error);
+        let label = parsed.status || "Downloading…";
+        if (parsed.total > 0 && typeof parsed.completed === "number") {
+          const pct = Math.min(100, Math.round((parsed.completed / parsed.total) * 100));
+          label = `${pct}%`;
+        }
+        downloadState.set(modelId, label);
+        renderModelOptions();
+        renderEmptyDownloadPanel();
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        lines.forEach(handlePullLine);
+      }
+      handlePullLine(buffer + decoder.decode());
+
+      downloadState.set(modelId, "Loading…");
+      renderModelOptions();
+      renderEmptyDownloadPanel();
+
+      await checkHealth();
+      const chat = getActiveChat();
+      chat.model = modelId;
+      saveState();
+      await loadModelIntoRam(modelId);
+      await checkHealth();
+      showToast(`${modelCatalog[modelId]?.label || modelId} ready in memory`);
+      setModelPicker(false, true);
+    } catch (err) {
+      showToast(err.message || "Download failed");
+    } finally {
+      downloadState.delete(modelId);
+      renderModelOptions();
+      renderEmptyDownloadPanel();
+      updateModelUI();
+    }
+  }
+
+  function createDownloadButton(model) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "model-download-btn";
+    const activeProgress = downloadState.get(model.id);
+    btn.textContent = activeProgress || "Download";
+    btn.disabled = Boolean(activeProgress) || connection !== "online";
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      downloadAndLoadModel(model.id);
+    });
+    return btn;
+  }
+
+  function renderEmptyDownloadPanel() {
+    if (!els.emptyDownloadPanel || !els.emptyDownloadList) return;
+    const installed = sortedInstalledModels();
+    const shouldShow = connection === "online" && installed.length === 0;
+    els.emptyDownloadPanel.classList.toggle("hidden", !shouldShow);
+    if (!shouldShow) return;
+
+    els.emptyDownloadList.innerHTML = "";
+    for (const model of DOWNLOADABLE_MODELS) {
+      const card = document.createElement("div");
+      card.className = "empty-download-card";
+      const left = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = model.label;
+      const desc = document.createElement("small");
+      desc.textContent = `${model.ramGb} GB+ RAM · ${model.size}${model.supports_vision ? " · Vision" : ""}`;
+      left.append(title, desc);
+      card.append(left, createDownloadButton(model));
+      els.emptyDownloadList.appendChild(card);
+    }
   }
 
   function renderModelOptions() {
@@ -1029,37 +1184,70 @@
     const activeId = getActiveChat().model || findLightModelId();
     els.modelOptions.innerHTML = "";
 
-    for (const model of Object.values(modelCatalog)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "model-option";
-      btn.setAttribute("aria-pressed", String(model.id === activeId));
-      btn.disabled = Boolean(activeController) || (!model.supports_vision && pendingImages.length > 0);
+    const installed = sortedInstalledModels();
+    if (installed.length > 0) {
+      const header = document.createElement("div");
+      header.className = "model-section-label";
+      header.textContent = "Installed (sorted by RAM)";
+      els.modelOptions.appendChild(header);
 
-      const left = document.createElement("span");
-      const title = document.createElement("strong");
-      title.textContent = model.label || model.id;
-      const desc = document.createElement("small");
-      const caps = [
-        model.parameter_size || null,
-        model.supports_vision ? "Vision + Text" : "Text",
-        model.size || null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      desc.textContent = caps;
-      left.append(title, desc);
+      for (const model of installed) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "model-option";
+        btn.setAttribute("aria-pressed", String(model.id === activeId));
+        btn.disabled = Boolean(activeController) || (!model.supports_vision && pendingImages.length > 0);
 
-      const stateSpan = document.createElement("span");
-      stateSpan.className = "model-option-state";
-      stateSpan.textContent = modelStatus(model.id);
+        const left = document.createElement("span");
+        const title = document.createElement("strong");
+        title.textContent = model.label || model.id;
+        const desc = document.createElement("small");
+        const caps = [
+          model.parameter_size || null,
+          model.supports_vision ? "Vision + Text" : "Text",
+          model.size || null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        desc.textContent = caps;
+        left.append(title, desc);
 
-      btn.append(left, stateSpan);
-      btn.addEventListener("click", () => {
-        selectModel(model.id);
-        setModelPicker(false, true);
-      });
-      els.modelOptions.appendChild(btn);
+        const stateSpan = document.createElement("span");
+        stateSpan.className = "model-option-state";
+        stateSpan.textContent = modelStatus(model.id);
+
+        btn.append(left, stateSpan);
+        btn.addEventListener("click", () => {
+          selectModel(model.id);
+          setModelPicker(false, true);
+        });
+        els.modelOptions.appendChild(btn);
+      }
+    }
+
+    const availableToPull = DOWNLOADABLE_MODELS.filter((m) => !modelCatalog[m.id]);
+    if (availableToPull.length > 0) {
+      const dlHeader = document.createElement("div");
+      dlHeader.className = "model-section-label";
+      dlHeader.textContent = installed.length
+        ? "Download more (sorted by RAM)"
+        : "Available models (sorted by RAM)";
+      els.modelOptions.appendChild(dlHeader);
+
+      for (const model of availableToPull) {
+        const row = document.createElement("div");
+        row.className = "model-option model-option-download";
+
+        const left = document.createElement("span");
+        const title = document.createElement("strong");
+        title.textContent = model.label;
+        const desc = document.createElement("small");
+        desc.textContent = `${model.ramGb} GB+ RAM · ${model.supports_vision ? "Vision + Text" : "Text"} · ${model.size}`;
+        left.append(title, desc);
+
+        row.append(left, createDownloadButton(model));
+        els.modelOptions.appendChild(row);
+      }
     }
   }
 
@@ -1155,6 +1343,7 @@
       }
     } catch {
       connection = "disconnected";
+      modelCatalog = {};
     }
 
     const online = connection === "online";

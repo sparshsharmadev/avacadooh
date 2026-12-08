@@ -69,6 +69,12 @@ struct UnloadRequest {
     model: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct PullRequest {
+    name: Option<String>,
+    model: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct OllamaChatRequest<'a> {
     model: &'a str,
@@ -395,6 +401,98 @@ fn json_error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
+fn stream_ollama_ndjson(upstream: reqwest::Response) -> Response {
+    let stream = upstream.bytes_stream();
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    response.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    response
+}
+
+async fn pull_handler(
+    State(state): State<AppState>,
+    Json(req): Json<PullRequest>,
+) -> Response {
+    let raw = req.name.or(req.model).unwrap_or_default();
+    let model_id = raw.trim().to_string();
+    if model_id.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "Model name is required");
+    }
+
+    let url = format!("{}/api/pull", state.ollama_base);
+    let upstream = match state
+        .client
+        .post(&url)
+        .json(&json!({ "name": model_id, "stream": true }))
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) => {
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                format!("Could not reach Ollama at {}: {err}", state.ollama_base),
+            );
+        }
+    };
+
+    if !upstream.status().is_success() {
+        let status = StatusCode::from_u16(upstream.status().as_u16())
+            .unwrap_or(StatusCode::BAD_GATEWAY);
+        let err_text = upstream.text().await.unwrap_or_default();
+        return json_error(status, format!("Ollama error ({status}): {err_text}"));
+    }
+
+    stream_ollama_ndjson(upstream)
+}
+
+async fn load_handler(
+    State(state): State<AppState>,
+    Json(req): Json<UnloadRequest>,
+) -> Response {
+    let model_id = req.model.unwrap_or_default().trim().to_string();
+    if model_id.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "Model name is required");
+    }
+    unload_other_loaded_models(&state.client, &state.ollama_base, &model_id).await;
+    let url = format!("{}/api/generate", state.ollama_base);
+    match state
+        .client
+        .post(&url)
+        .json(&json!({
+            "model": model_id,
+            "prompt": "",
+            "stream": false,
+            "keep_alive": "5m",
+            "options": { "num_ctx": DEFAULT_NUM_CTX }
+        }))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => Json(json!({ "loaded": model_id })).into_response(),
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let err_text = resp.text().await.unwrap_or_default();
+            json_error(status, format!("Ollama error ({status}): {err_text}"))
+        }
+        Err(err) => json_error(
+            StatusCode::BAD_GATEWAY,
+            format!("Could not reach Ollama at {}: {err}", state.ollama_base),
+        ),
+    }
+}
+
 async fn chat_handler(
     State(state): State<AppState>,
     Json(mut req): Json<ChatRequest>,
@@ -434,22 +532,7 @@ async fn chat_handler(
         return json_error(status, format!("Ollama error ({status}): {err_text}"));
     }
 
-    let stream = upstream.bytes_stream();
-    let mut response = Response::new(Body::from_stream(stream));
-    *response.status_mut() = StatusCode::OK;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
-    );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
-    response.headers_mut().insert(
-        header::HeaderName::from_static("x-accel-buffering"),
-        HeaderValue::from_static("no"),
-    );
-    response
+    stream_ollama_ndjson(upstream)
 }
 
 async fn cors_middleware(req: Request, next: Next) -> Response {
@@ -496,6 +579,8 @@ fn build_router(state: AppState) -> Router {
         .route("/favicon.ico", get(serve_favicon_ico))
         .route("/api/health", get(health_handler))
         .route("/api/unload", post(unload_handler))
+        .route("/api/pull", post(pull_handler))
+        .route("/api/load", post(load_handler))
         .route(
             "/api/chat",
             post(chat_handler).layer(DefaultBodyLimit::max(MAX_CHAT_BODY_BYTES)),

@@ -631,11 +631,100 @@ html[data-theme="beige"] .sidebar {
 
 .model-options {
   inset-inline-start: 0;
-  width: min(322px, calc(100vw - 58px));
-  padding: 5px;
+  width: min(350px, calc(100vw - 36px));
+  max-height: min(440px, 68vh);
+  overflow-y: auto;
+  padding: 6px;
   display: grid;
   gap: 3px;
   border-radius: 13px;
+}
+
+.model-section-label {
+  padding: 6px 8px 3px;
+  color: var(--ink-muted);
+  font: 600 0.66rem var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.model-option-download {
+  cursor: default;
+}
+
+.model-download-btn {
+  flex: none;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-active);
+  color: var(--ink);
+  font: 600 0.7rem var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.model-download-btn:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.model-download-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.empty-download-panel {
+  width: min(680px, 100%);
+  margin: 18px auto 0;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  display: grid;
+  gap: 12px;
+}
+
+.empty-download-head h2 {
+  margin: 0;
+  font: 650 0.95rem var(--font-sans);
+  color: var(--ink);
+}
+
+.empty-download-head p {
+  margin: 4px 0 0;
+  font: 0.8rem var(--font-sans);
+  color: var(--ink-soft);
+}
+
+.empty-download-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.empty-download-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.empty-download-card strong {
+  display: block;
+  font: 600 0.8rem var(--font-sans);
+  color: var(--ink);
+}
+
+.empty-download-card small {
+  display: block;
+  margin-top: 2px;
+  font: 0.68rem var(--font-sans);
+  color: var(--ink-soft);
 }
 
 .model-option {
