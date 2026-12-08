@@ -1,3 +1,5 @@
+#![cfg_attr(all(feature = "desktop", not(debug_assertions)), windows_subsystem = "windows")]
+
 use axum::{
     Json, Router,
     body::Body,
@@ -909,6 +911,7 @@ async fn ensure_ollama_ready(
     *setup_status.write().await = "Ollama took too long to start".to_string();
 }
 
+#[cfg(not(feature = "desktop"))]
 fn open_app_window(url: &str) {
     let app_arg = format!("--app={url}");
     #[cfg(target_os = "windows")]
@@ -935,13 +938,58 @@ fn open_app_window(url: &str) {
     }
 }
 
-#[tokio::main]
-async fn main() {
+#[cfg(feature = "desktop")]
+fn run_desktop_window(url: &str) {
+    use tao::{
+        dpi::LogicalSize,
+        event::{Event, WindowEvent},
+        event_loop::{ControlFlow, EventLoop},
+        window::WindowBuilder,
+    };
+    use wry::WebViewBuilder;
+
+    let event_loop = EventLoop::new();
+    let window = WindowBuilder::new()
+        .with_title(APP_NAME)
+        .with_inner_size(LogicalSize::new(1120.0, 760.0))
+        .with_min_inner_size(LogicalSize::new(420.0, 520.0))
+        .build(&event_loop)
+        .expect("failed to build desktop window");
+
+    let builder = WebViewBuilder::new().with_url(url);
+    #[cfg(not(target_os = "linux"))]
+    let _webview = builder.build(&window).expect("failed to build webview");
+    #[cfg(target_os = "linux")]
+    let _webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window.default_vbox().expect("missing gtk vbox");
+        builder.build_gtk(vbox).expect("failed to build gtk webview")
+    };
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            *control_flow = ControlFlow::Exit;
+        }
+    });
+}
+
+fn main() {
     let (host, port, no_open) = parse_args();
     let ollama_base = env::var("OLLAMA_HOST")
         .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string())
         .trim_end_matches('/')
         .to_string();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build Tokio runtime");
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
@@ -956,46 +1004,61 @@ async fn main() {
         .parse()
         .expect("invalid bind address");
 
-    let listener = match TcpListener::bind(primary_addr).await {
-        Ok(l) => l,
-        Err(_) => {
-            let existing_url = format!("http://{open_host}:{port}");
-            let already_running = client
-                .get(format!("{existing_url}/api/health"))
-                .timeout(Duration::from_secs(1))
-                .send()
-                .await
-                .map(|r| r.status().is_success())
-                .unwrap_or(false);
-            if already_running {
-                println!("🥑 {APP_NAME} is already running at {existing_url}");
-                if !no_open {
-                    open_app_window(&existing_url);
+    let listener = rt.block_on(async {
+        match TcpListener::bind(primary_addr).await {
+            Ok(l) => Ok(l),
+            Err(_) => {
+                let existing_url = format!("http://{open_host}:{port}");
+                let already_running = client
+                    .get(format!("{existing_url}/api/health"))
+                    .timeout(Duration::from_secs(1))
+                    .send()
+                    .await
+                    .map(|r| r.status().is_success())
+                    .unwrap_or(false);
+                if already_running {
+                    return Err(Some(existing_url));
                 }
-                return;
-            }
-            let mut bound = None;
-            for p in (port + 1)..=(port + 10) {
-                if let Ok(addr) = format!("{host}:{p}").parse::<SocketAddr>()
-                    && let Ok(l) = TcpListener::bind(addr).await
-                {
-                    bound = Some(l);
-                    break;
+                let mut bound = None;
+                for p in (port + 1)..=(port + 10) {
+                    if let Ok(addr) = format!("{host}:{p}").parse::<SocketAddr>()
+                        && let Ok(l) = TcpListener::bind(addr).await
+                    {
+                        bound = Some(l);
+                        break;
+                    }
                 }
+                Ok(bound.unwrap_or_else(|| panic!("failed to bind {primary_addr} or fallback ports")))
             }
-            bound.unwrap_or_else(|| panic!("failed to bind {primary_addr} or fallback ports"))
         }
+    });
+
+    let listener = match listener {
+        Ok(l) => l,
+        Err(Some(existing_url)) => {
+            println!("🥑 {APP_NAME} is already running at {existing_url}");
+            if !no_open {
+                #[cfg(feature = "desktop")]
+                run_desktop_window(&existing_url);
+                #[cfg(not(feature = "desktop"))]
+                open_app_window(&existing_url);
+            }
+            return;
+        }
+        Err(None) => unreachable!(),
     };
 
     if env::var("AVACADOOH_NO_AUTO_OLLAMA").is_err() {
-        tokio::spawn(ensure_ollama_ready(
+        rt.spawn(ensure_ollama_ready(
             client.clone(),
             ollama_base.clone(),
             Arc::clone(&setup_status),
             Arc::clone(&spawned_child),
         ));
     } else {
-        *setup_status.write().await = "ready".to_string();
+        rt.block_on(async {
+            *setup_status.write().await = "ready".to_string();
+        });
     }
 
     let state = AppState {
@@ -1008,23 +1071,44 @@ async fn main() {
     let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let local_url = format!("http://{open_host}:{bound_port}");
     println!("🥑 {APP_NAME} running at {local_url} (Ollama: {ollama_base})");
+
+    #[cfg(feature = "desktop")]
+    if !no_open {
+        let server_url = local_url.clone();
+        std::thread::spawn(move || {
+            rt.block_on(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+        });
+        run_desktop_window(&server_url);
+        if let Ok(mut guard) = spawned_child.lock()
+            && let Some(mut child) = guard.take()
+        {
+            let _ = child.kill();
+        }
+        return;
+    }
+
+    #[cfg(not(feature = "desktop"))]
     if !no_open {
         open_app_window(&local_url);
     }
 
     let child_cleanup = Arc::clone(&spawned_child);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            println!("\nShutting down {APP_NAME}...");
-            if let Ok(mut guard) = child_cleanup.lock()
-                && let Some(mut child) = guard.take()
-            {
-                let _ = child.kill();
-            }
-        })
-        .await
-        .expect("server error");
+    rt.block_on(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = tokio::signal::ctrl_c().await;
+                println!("\nShutting down {APP_NAME}...");
+                if let Ok(mut guard) = child_cleanup.lock()
+                    && let Some(mut child) = guard.take()
+                {
+                    let _ = child.kill();
+                }
+            })
+            .await
+            .expect("server error");
+    });
 }
 
 #[cfg(test)]

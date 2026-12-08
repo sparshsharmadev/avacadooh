@@ -10,3 +10,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tao = { version = "0.38", optional = true }
+wry = { version = "0.58", optional = true }
+
+[features]
+default = []
+desktop = ["dep:tao", "dep:wry"]
