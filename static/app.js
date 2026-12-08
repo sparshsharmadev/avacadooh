@@ -1191,11 +1191,6 @@
 
     const installed = sortedInstalledModels();
     if (installed.length > 0) {
-      const header = document.createElement("div");
-      header.className = "model-section-label";
-      header.textContent = "Installed (sorted by RAM)";
-      els.modelOptions.appendChild(header);
-
       for (const model of installed) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -1209,7 +1204,7 @@
         const desc = document.createElement("small");
         const caps = [
           model.parameter_size || null,
-          model.supports_vision ? "Vision + Text" : "Text",
+          model.supports_vision ? "Vision" : "Text",
           model.size || null,
         ]
           .filter(Boolean)
@@ -1228,32 +1223,20 @@
         });
         els.modelOptions.appendChild(btn);
       }
+    } else {
+      const emptyNote = document.createElement("div");
+      emptyNote.className = "model-section-label";
+      emptyNote.textContent = connection === "online"
+        ? "No local models installed"
+        : "Not connected to Ollama";
+      els.modelOptions.appendChild(emptyNote);
     }
 
-    const availableToPull = DOWNLOADABLE_MODELS.filter((m) => !modelCatalog[m.id]);
-    if (availableToPull.length > 0) {
-      const dlHeader = document.createElement("div");
-      dlHeader.className = "model-section-label";
-      dlHeader.textContent = installed.length
-        ? "Download more (sorted by RAM)"
-        : "Available models (sorted by RAM)";
-      els.modelOptions.appendChild(dlHeader);
-
-      for (const model of availableToPull) {
-        const row = document.createElement("div");
-        row.className = "model-option model-option-download";
-
-        const left = document.createElement("span");
-        const title = document.createElement("strong");
-        title.textContent = model.label;
-        const desc = document.createElement("small");
-        desc.textContent = `${model.ramGb} GB+ RAM · ${model.supports_vision ? "Vision + Text" : "Text"} · ${model.size}`;
-        left.append(title, desc);
-
-        row.append(left, createDownloadButton(model));
-        els.modelOptions.appendChild(row);
-      }
-    }
+    const manageLink = document.createElement("a");
+    manageLink.className = "model-manage-link";
+    manageLink.href = "/models.html";
+    manageLink.innerHTML = "<span>Browse &amp; download models</span><span>→</span>";
+    els.modelOptions.appendChild(manageLink);
   }
 
   function renderModelStatus() {

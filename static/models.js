@@ -365,6 +365,9 @@
     const card = document.createElement("article");
     card.className = "model-card";
 
+    const info = document.createElement("div");
+    info.className = "model-card-info";
+
     const head = document.createElement("div");
     head.className = "model-card-head";
     const title = document.createElement("strong");
@@ -372,26 +375,22 @@
     const badge = document.createElement("span");
     badge.className = installed?.loaded ? "model-badge loaded" : installed ? "model-badge ready" : "model-badge";
     badge.textContent = installed?.loaded ? "In memory" : installed ? "Installed" : item.size;
-
     head.append(title, badge);
 
     const meta = document.createElement("small");
-    meta.textContent = `${item.id} · ${item.supports_vision ? "Vision + Text" : "Text"} · ${installed?.size || item.size}`;
+    meta.textContent = [
+      item.id,
+      item.supports_vision ? "Vision + Text" : "Text",
+      installed?.size || item.size,
+      item.note || null,
+    ].filter(Boolean).join(" · ");
 
-    const note = document.createElement("p");
-    note.textContent = item.note || "";
+    info.append(head, meta);
 
     const actions = document.createElement("div");
     actions.className = "model-card-actions";
 
     if (installed) {
-      const chatBtn = document.createElement("button");
-      chatBtn.type = "button";
-      chatBtn.className = "models-action-btn";
-      chatBtn.textContent = "Chat";
-      chatBtn.addEventListener("click", () => openInChat(item.id));
-      actions.appendChild(chatBtn);
-
       if (!installed.loaded) {
         const loadBtn = document.createElement("button");
         loadBtn.type = "button";
@@ -400,6 +399,12 @@
         loadBtn.addEventListener("click", () => loadModelIntoRam(item.id));
         actions.appendChild(loadBtn);
       }
+      const chatBtn = document.createElement("button");
+      chatBtn.type = "button";
+      chatBtn.className = "models-action-btn";
+      chatBtn.textContent = "Chat";
+      chatBtn.addEventListener("click", () => openInChat(item.id));
+      actions.appendChild(chatBtn);
     } else {
       const dlBtn = document.createElement("button");
       dlBtn.type = "button";
@@ -410,7 +415,7 @@
       actions.appendChild(dlBtn);
     }
 
-    card.append(head, meta, note, actions);
+    card.append(info, actions);
     return card;
   }
 
