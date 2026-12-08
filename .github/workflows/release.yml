@@ -17,11 +17,58 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
       - run: cargo build --release
-      - run: cp target/release/avacadooh avacadooh-linux-x86_64
+      - name: Package Linux binary & tar.gz
+        run: |
+          cp target/release/avacadooh avacadooh-linux-x86_64
+          chmod +x avacadooh-linux-x86_64
+          tar -czf avacadooh-linux-x86_64.tar.gz avacadooh-linux-x86_64
+      - name: Build Fedora/RHEL RPM
+        run: |
+          sudo apt-get update && sudo apt-get install -y rpm
+          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${VERSION:-1.0.2}"
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp target/release/avacadooh ~/rpmbuild/SOURCES/avacadooh
+          cp static/avacadooh-neuron.png ~/rpmbuild/SOURCES/avacadooh.png
+          cat > ~/rpmbuild/SPECS/avacadooh.spec <<EOF
+          Name: avacadooh
+          Version: ${VERSION}
+          Release: 1
+          Summary: Local-first AI workbench in Rust
+          License: MIT
+          BuildArch: x86_64
+          %description
+          Fast single-binary local AI workbench with automatic Ollama setup.
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          mkdir -p %{buildroot}/usr/share/applications
+          mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
+          install -m 755 %{_sourcedir}/avacadooh %{buildroot}/usr/bin/avacadooh
+          install -m 644 %{_sourcedir}/avacadooh.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/avacadooh.png
+          cat > %{buildroot}/usr/share/applications/avacadooh.desktop <<DESKTOP
+          [Desktop Entry]
+          Name=Avacadooh
+          Comment=Local AI Workbench
+          Exec=/usr/bin/avacadooh
+          Icon=avacadooh
+          Terminal=false
+          Type=Application
+          Categories=Utility;Development;
+          DESKTOP
+          %files
+          /usr/bin/avacadooh
+          /usr/share/applications/avacadooh.desktop
+          /usr/share/icons/hicolor/256x256/apps/avacadooh.png
+          EOF
+          rpmbuild -bb ~/rpmbuild/SPECS/avacadooh.spec
+          cp ~/rpmbuild/RPMS/x86_64/*.rpm avacadooh-linux-x86_64.rpm
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: avacadooh-linux-x86_64
+          files: |
+            avacadooh-linux-x86_64
+            avacadooh-linux-x86_64.tar.gz
+            avacadooh-linux-x86_64.rpm
 
   build-windows:
     runs-on: windows-latest
