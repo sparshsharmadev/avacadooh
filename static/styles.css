@@ -518,6 +518,8 @@ html[data-theme="beige"] .sidebar {
 /* Main Workspace */
 .main {
   position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -526,6 +528,8 @@ html[data-theme="beige"] .sidebar {
 }
 
 .topbar {
+  position: relative;
+  z-index: 2;
   height: 58px;
   flex-shrink: 0;
   display: flex;
@@ -1000,6 +1004,7 @@ html[data-theme="beige"] .sidebar {
 /* Canvas */
 .canvas {
   position: relative;
+  z-index: 1;
   isolation: isolate;
   overflow: hidden;
   flex: 1;
@@ -1018,15 +1023,15 @@ html[data-theme="beige"] .sidebar {
 
 .cherry-floor {
   position: absolute;
-  z-index: -1;
+  z-index: 0;
   inset: auto -12% -12px;
   height: clamp(250px, 57%, 640px);
   opacity: calc(var(--cherry-opacity) * 0.24);
   pointer-events: none;
-  mask-image: linear-gradient(to top, #000 12%, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to top, transparent 0%, #000 18%, #000 45%, transparent 100%);
 }
 
-.canvas.is-empty .cherry-floor {
+.main:has(.canvas.is-empty) .cherry-floor {
   opacity: calc(var(--cherry-opacity) * 0.77);
 }
 
@@ -1085,13 +1090,13 @@ html[data-theme="beige"] .sidebar {
   bottom: -120px;
   width: min(1060px, 125%);
   height: clamp(260px, 50%, 500px);
-  z-index: -1;
+  z-index: 0;
   opacity: calc(var(--cherry-opacity) * 0.28);
   transform: translateX(-50%);
   pointer-events: none;
 }
 
-.canvas.is-empty .cherry-ambient {
+.main:has(.canvas.is-empty) .cherry-ambient {
   bottom: 47%;
   width: min(1100px, 113%);
   height: clamp(340px, 62%, 610px);
@@ -2130,7 +2135,7 @@ html[data-theme="beige"] .chat-dialog-delete {
     padding-inline: 12px;
   }
 
-  .canvas.is-empty .cherry-ambient {
+  .main:has(.canvas.is-empty) .cherry-ambient {
     width: 145%;
     height: clamp(280px, 55%, 430px);
   }
@@ -2160,11 +2165,11 @@ html[data-theme="beige"] .chat-dialog-delete {
   display: none;
 }
 
-.compact-height .canvas.is-empty .cherry-floor {
+.compact-height .main:has(.canvas.is-empty) .cherry-floor {
   opacity: calc(var(--cherry-opacity) * 0.58);
 }
 
-.compact-height .canvas.is-empty .cherry-ambient {
+.compact-height .main:has(.canvas.is-empty) .cherry-ambient {
   bottom: 15%;
   opacity: calc(var(--cherry-opacity) * 0.58);
 }

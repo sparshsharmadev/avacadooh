@@ -158,15 +158,16 @@
         </div>
       </header>
 
+      <div class="cherry-floor" aria-hidden="true">
+        <div class="cherry-floor-current"></div>
+        <div class="cherry-floor-pulse" id="cherryFloorPulse"></div>
+      </div>
+      <div class="cherry-ambient" id="cherryAmbient" aria-hidden="true">
+        <div class="cherry-field"></div>
+        <div class="cherry-pulse" id="cherryPulse"></div>
+      </div>
+
       <main class="canvas is-empty" id="canvas">
-        <div class="cherry-floor" aria-hidden="true">
-          <div class="cherry-floor-current"></div>
-          <div class="cherry-floor-pulse" id="cherryFloorPulse"></div>
-        </div>
-        <div class="cherry-ambient" id="cherryAmbient" aria-hidden="true">
-          <div class="cherry-field"></div>
-          <div class="cherry-pulse" id="cherryPulse"></div>
-        </div>
         <div class="thread" id="messages" role="region" aria-label="Conversation" tabindex="0"></div>
 
         <div class="hero-greeting" id="heroGreeting">
