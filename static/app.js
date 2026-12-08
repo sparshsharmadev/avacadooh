@@ -1387,7 +1387,9 @@
       ? (loadedNames.length
         ? loadedNames.map((name) => modelLabel(name)).join(", ") + " loaded"
         : (detectedBackend.mode === "browser" ? "Browser AI" : "Ready"))
-      : connection === "offline" ? "Offline" : "Disconnected";
+      : connection === "offline"
+        ? (setupStatus && setupStatus !== "ready" ? "Setting up…" : "Offline")
+        : "Disconnected";
     if (els.statusText.textContent !== status) els.statusText.textContent = status;
     els.freeRamBtn.classList.toggle("hidden", !loadedNames.length);
     updateModelUI();

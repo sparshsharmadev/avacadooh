@@ -759,11 +759,15 @@ fn spawn_ollama_serve(bin: &PathBuf) -> Option<std::process::Child> {
     cmd.spawn().ok()
 }
 
-async fn install_ollama_portable(client: &reqwest::Client) -> Result<PathBuf, String> {
+async fn install_ollama_portable(
+    client: &reqwest::Client,
+    setup_status: &Arc<RwLock<String>>,
+) -> Result<PathBuf, String> {
     #[cfg(target_os = "windows")]
     {
+        use std::io::Write;
         let installer_path = env::temp_dir().join("OllamaSetup.exe");
-        let resp = client
+        let mut resp = client
             .get("https://ollama.com/download/OllamaSetup.exe")
             .send()
             .await
@@ -771,14 +775,33 @@ async fn install_ollama_portable(client: &reqwest::Client) -> Result<PathBuf, St
         if !resp.status().is_success() {
             return Err(format!("Ollama download HTTP {}", resp.status()));
         }
-        let bytes = resp.bytes().await.map_err(|e| format!("Download error: {e}"))?;
-        tokio::fs::write(&installer_path, &bytes)
-            .await
-            .map_err(|e| format!("Failed to write installer: {e}"))?;
+        let total = resp.content_length().unwrap_or(0);
+        let mut downloaded: u64 = 0;
+        let mut file = std::fs::File::create(&installer_path)
+            .map_err(|e| format!("Failed to create installer file: {e}"))?;
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Download error: {e}"))? {
+            file.write_all(&chunk)
+                .map_err(|e| format!("Failed to write installer: {e}"))?;
+            downloaded += chunk.len() as u64;
+            if total > 0 {
+                let pct = (downloaded.saturating_mul(100) / total).min(100);
+                *setup_status.write().await = format!("Downloading Ollama ({pct}%)…");
+            } else {
+                let mb = downloaded / 1_048_576;
+                *setup_status.write().await = format!("Downloading Ollama ({mb} MB)…");
+            }
+        }
+        drop(file);
 
+        *setup_status.write().await = "Installing Ollama…".to_string();
         let installer_clone = installer_path.clone();
         let status = tokio::task::spawn_blocking(move || {
-            Command::new(&installer_clone).arg("/SILENT").status()
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            Command::new(&installer_clone)
+                .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
         })
         .await
         .map_err(|e| format!("Installer join error: {e}"))?
@@ -790,7 +813,7 @@ async fn install_ollama_portable(client: &reqwest::Client) -> Result<PathBuf, St
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = client;
+        let _ = (client, setup_status);
         let home = env::var("HOME").map_err(|_| "HOME not set".to_string())?;
         let base_dir = PathBuf::from(home).join(".local/share/avacadooh");
         tokio::fs::create_dir_all(&base_dir)
@@ -886,7 +909,7 @@ async fn ensure_ollama_ready(
         }
     } else {
         *setup_status.write().await = "Installing Ollama (first-time setup)…".to_string();
-        match install_ollama_portable(&client).await {
+        match install_ollama_portable(&client, &setup_status).await {
             Ok(bin) => {
                 *setup_status.write().await = "Starting Ollama…".to_string();
                 if let Some(child) = spawn_ollama_serve(&bin) {
