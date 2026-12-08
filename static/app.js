@@ -107,13 +107,116 @@
     };
   }
 
+  let detectedBackend = { base: "", mode: "avacadooh" };
+
   function getApiBase() {
     const custom = (state.serverUrl || "").trim().replace(/\/+$/, "");
     if (custom) return custom;
+    if (detectedBackend.base) return detectedBackend.base;
     if (window.location.protocol === "capacitor:" || window.location.protocol === "file:") {
       return "http://10.0.2.2:7860";
     }
     return "";
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return "—";
+    const GB = 1_000_000_000;
+    const MB = 1_000_000;
+    if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
+    return `${Math.round(bytes / MB)} MB`;
+  }
+
+  function formatModelLabel(id) {
+    const [baseName, tag] = String(id || "").split(":");
+    const prettyBase = baseName
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => (/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+      .join(" ");
+    if (!tag || tag === "latest") return prettyBase || id;
+    const cleanTag = tag.replace(/-it-qat$/i, "").toUpperCase();
+    return `${prettyBase} ${cleanTag}`.trim();
+  }
+
+  function detectVisionSupport(id, details = {}) {
+    const hay = `${id} ${details.family || ""} ${(details.families || []).join(" ")}`.toLowerCase();
+    if (/(llava|moondream|bakllava|minicpm-v|qwen2\.?5-?vl|qwen2-vl|llama3\.2-vision|vision|vl)/.test(hay)) {
+      return true;
+    }
+    if (hay.includes("gemma3") && !/(^|:)1b\b|270m/.test(hay)) {
+      return true;
+    }
+    return false;
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 1800) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function probeAvacadooh(base) {
+    const res = await fetchWithTimeout(`${base}/api/health`);
+    if (!res.ok) throw new Error("Not Avacadooh");
+    const ct = res.headers.get("content-type") || "";
+    if (!ct.includes("application/json")) throw new Error("Not JSON");
+    const data = await res.json();
+    if (typeof data.ollama_reachable !== "boolean") throw new Error("Invalid health payload");
+    return { base, mode: "avacadooh", data };
+  }
+
+  async function probeOllama(base) {
+    const tagsRes = await fetchWithTimeout(`${base}/api/tags`);
+    if (!tagsRes.ok) throw new Error("Not Ollama");
+    const tagsData = await tagsRes.json();
+    if (!Array.isArray(tagsData.models)) throw new Error("Invalid tags payload");
+
+    let loadedNames = [];
+    try {
+      const psRes = await fetchWithTimeout(`${base}/api/ps`);
+      if (psRes.ok) {
+        const psData = await psRes.json();
+        if (Array.isArray(psData.models)) {
+          loadedNames = psData.models.map((m) => m.name).filter(Boolean);
+        }
+      }
+    } catch {
+      // /api/ps is best-effort
+    }
+
+    const loadedSet = new Set(loadedNames);
+    const models = tagsData.models
+      .filter((m) => m.name)
+      .map((m) => {
+        const details = m.details || {};
+        return {
+          id: m.name,
+          label: formatModelLabel(m.name),
+          size: formatBytes(m.size || 0),
+          size_bytes: m.size || 0,
+          family: details.family || "",
+          parameter_size: details.parameter_size || "",
+          quantization: details.quantization_level || "",
+          supports_vision: detectVisionSupport(m.name, details),
+          installed: true,
+          loaded: loadedSet.has(m.name),
+        };
+      });
+
+    return {
+      base,
+      mode: "ollama",
+      data: {
+        ollama_reachable: true,
+        models,
+        loaded_models: loadedNames,
+      },
+    };
   }
 
   function loadState() {
@@ -867,16 +970,28 @@
     updateComposerHasText();
   }
 
+  async function unloadModelById(modelId) {
+    if (detectedBackend.mode === "ollama") {
+      await fetch(`${getApiBase()}/api/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelId, prompt: "", stream: false, keep_alive: 0 }),
+      });
+      return;
+    }
+    await fetch(`${getApiBase()}/api/unload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: modelId }),
+    });
+  }
+
   async function unloadOtherModel(targetModelId) {
     const others = Object.values(modelCatalog).filter((m) => m.loaded && m.id !== targetModelId);
     if (!others.length) return;
     try {
       for (const other of others) {
-        await fetch(`${getApiBase()}/api/unload`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: other.id }),
-        });
+        await unloadModelById(other.id);
       }
       await checkHealth();
     } catch {
@@ -958,7 +1073,12 @@
     if (connection === "offline") {
       notice = "Ollama is offline. Start Ollama (ollama serve), then check again.";
     } else if (connection === "disconnected") {
-      notice = "Could not check Ollama. Try checking the connection again.";
+      const isHostedWeb = window.location.protocol.startsWith("http") &&
+        window.location.hostname !== "127.0.0.1" &&
+        window.location.hostname !== "localhost";
+      notice = isHostedWeb
+        ? `No local server found. Run the Avacadooh app or start Ollama with: OLLAMA_ORIGINS=${window.location.origin} ollama serve`
+        : "Could not check Ollama. Try checking the connection again.";
     } else if (status === "Not installed") {
       notice = (modelCatalog[modelId]?.label || modelId) + " is not installed. Run ollama pull " + modelId + ".";
     }
@@ -977,12 +1097,49 @@
     return healthRequest;
   }
 
+  async function resolveBackend() {
+    const custom = (state.serverUrl || "").trim().replace(/\/+$/, "");
+    if (custom) {
+      try {
+        return await probeAvacadooh(custom);
+      } catch {
+        return await probeOllama(custom);
+      }
+    }
+
+    const candidates = [];
+    const isLocalHost = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+    if (isLocalHost && window.location.protocol.startsWith("http")) {
+      candidates.push({ base: "", kind: "avacadooh" });
+    }
+    if (window.location.protocol === "capacitor:" || window.location.protocol === "file:") {
+      candidates.push({ base: "http://10.0.2.2:7860", kind: "avacadooh" });
+    }
+    candidates.push(
+      { base: "http://127.0.0.1:7860", kind: "avacadooh" },
+      { base: "http://localhost:7860", kind: "avacadooh" },
+      { base: "http://127.0.0.1:11434", kind: "ollama" },
+      { base: "http://localhost:11434", kind: "ollama" },
+    );
+
+    for (const candidate of candidates) {
+      try {
+        return candidate.kind === "avacadooh"
+          ? await probeAvacadooh(candidate.base)
+          : await probeOllama(candidate.base);
+      } catch {
+        // Try next candidate
+      }
+    }
+    throw new Error("No local backend found");
+  }
+
   async function refreshHealth() {
     let loadedNames = [];
     try {
-      const res = await fetch(`${getApiBase()}/api/health`);
-      if (!res.ok) throw new Error("Health check failed");
-      const data = await res.json();
+      const resolved = await resolveBackend();
+      detectedBackend = { base: resolved.base, mode: resolved.mode };
+      const data = resolved.data;
       connection = data.ollama_reachable ? "online" : "offline";
       if (Array.isArray(data.models) && data.models.length > 0) {
         const nextCatalog = {};
@@ -1025,11 +1182,18 @@
   async function unloadAllModels() {
     if (activeController) return;
     try {
-      await fetch(`${getApiBase()}/api/unload`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
+      if (detectedBackend.mode === "ollama") {
+        const loaded = Object.values(modelCatalog).filter((m) => m.loaded);
+        for (const m of loaded) {
+          await unloadModelById(m.id);
+        }
+      } else {
+        await fetch(`${getApiBase()}/api/unload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+      }
       showToast("RAM freed");
       await checkHealth();
     } catch {
@@ -1147,17 +1311,25 @@
     };
 
     try {
+      if (detectedBackend.mode === "ollama") {
+        await unloadOtherModel(modelId);
+      }
+      const payload = {
+        model: modelId,
+        messages: apiMessages,
+        options: {
+          num_ctx: state.numCtx || 2048,
+          num_thread: 4,
+        },
+      };
+      if (detectedBackend.mode === "ollama") {
+        payload.stream = true;
+        payload.keep_alive = "5m";
+      }
       const res = await fetch(`${getApiBase()}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: modelId,
-          messages: apiMessages,
-          options: {
-            num_ctx: state.numCtx || 2048,
-            num_thread: 4,
-          },
-        }),
+        body: JSON.stringify(payload),
         signal: activeController.signal,
       });
 
