@@ -705,6 +705,12 @@ fn find_ollama_binary() -> Option<PathBuf> {
                 return Some(p);
             }
         }
+        if let Ok(pf) = env::var("ProgramFiles") {
+            let p = PathBuf::from(pf).join("Ollama").join("ollama.exe");
+            if p.exists() {
+                return Some(p);
+            }
+        }
         return Command::new("where")
             .arg("ollama.exe")
             .output()
@@ -735,14 +741,20 @@ fn find_ollama_binary() -> Option<PathBuf> {
     }
 }
 
-fn spawn_ollama_serve(bin: &PathBuf) {
+fn spawn_ollama_serve(bin: &PathBuf) -> Option<std::process::Child> {
     let mut cmd = Command::new(bin);
     cmd.arg("serve")
         .env("OLLAMA_ORIGINS", "*")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = cmd.spawn();
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().ok()
 }
 
 async fn install_ollama_portable(client: &reqwest::Client) -> Result<PathBuf, String> {
@@ -798,25 +810,86 @@ async fn install_ollama_portable(client: &reqwest::Client) -> Result<PathBuf, St
     }
 }
 
+async fn pull_starter_model_if_empty(
+    client: &reqwest::Client,
+    ollama_base: &str,
+    setup_status: &Arc<RwLock<String>>,
+) {
+    let (reachable, models, _) = fetch_installed_models(client, ollama_base).await;
+    if !reachable || !models.is_empty() {
+        return;
+    }
+
+    *setup_status.write().await = format!("Downloading starter model ({FALLBACK_DEFAULT_MODEL})…");
+    let pull_url = format!("{ollama_base}/api/pull");
+    let Ok(resp) = client
+        .post(&pull_url)
+        .json(&json!({ "name": FALLBACK_DEFAULT_MODEL, "stream": true }))
+        .send()
+        .await
+    else {
+        return;
+    };
+    if !resp.status().is_success() {
+        return;
+    }
+
+    let mut resp = resp;
+    let mut buf = String::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf = buf[pos + 1..].to_string();
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+                let completed = v.get("completed").and_then(|x| x.as_u64()).unwrap_or(0);
+                if total > 0 {
+                    let pct = (completed.saturating_mul(100) / total).min(100);
+                    *setup_status.write().await =
+                        format!("Downloading starter model ({FALLBACK_DEFAULT_MODEL}: {pct}%)…");
+                }
+            }
+        }
+    }
+
+    let _ = client
+        .post(format!("{ollama_base}/api/generate"))
+        .json(&json!({
+            "model": FALLBACK_DEFAULT_MODEL,
+            "prompt": "",
+            "stream": false,
+            "keep_alive": "5m"
+        }))
+        .send()
+        .await;
+}
+
 async fn ensure_ollama_ready(
     client: reqwest::Client,
     ollama_base: String,
     setup_status: Arc<RwLock<String>>,
+    spawned_child: Arc<std::sync::Mutex<Option<std::process::Child>>>,
 ) {
     if ollama_ping(&client, &ollama_base).await {
+        pull_starter_model_if_empty(&client, &ollama_base, &setup_status).await;
         *setup_status.write().await = "ready".to_string();
         return;
     }
 
     if let Some(bin) = find_ollama_binary() {
         *setup_status.write().await = "Starting Ollama…".to_string();
-        spawn_ollama_serve(&bin);
+        if let Some(child) = spawn_ollama_serve(&bin) {
+            *spawned_child.lock().unwrap() = Some(child);
+        }
     } else {
         *setup_status.write().await = "Installing Ollama (first-time setup)…".to_string();
         match install_ollama_portable(&client).await {
             Ok(bin) => {
                 *setup_status.write().await = "Starting Ollama…".to_string();
-                spawn_ollama_serve(&bin);
+                if let Some(child) = spawn_ollama_serve(&bin) {
+                    *spawned_child.lock().unwrap() = Some(child);
+                }
             }
             Err(err) => {
                 *setup_status.write().await = format!("Setup failed: {err}");
@@ -825,8 +898,9 @@ async fn ensure_ollama_ready(
         }
     }
 
-    for _ in 0..30 {
+    for _ in 0..40 {
         if ollama_ping(&client, &ollama_base).await {
+            pull_starter_model_if_empty(&client, &ollama_base, &setup_status).await;
             *setup_status.write().await = "ready".to_string();
             return;
         }
@@ -875,11 +949,50 @@ async fn main() {
         .expect("failed to build HTTP client");
 
     let setup_status = Arc::new(RwLock::new("Starting…".to_string()));
+    let spawned_child = Arc::new(std::sync::Mutex::new(None));
+
+    let open_host = if host == "0.0.0.0" { "127.0.0.1" } else { host.as_str() };
+    let primary_addr: SocketAddr = format!("{host}:{port}")
+        .parse()
+        .expect("invalid bind address");
+
+    let listener = match TcpListener::bind(primary_addr).await {
+        Ok(l) => l,
+        Err(_) => {
+            let existing_url = format!("http://{open_host}:{port}");
+            let already_running = client
+                .get(format!("{existing_url}/api/health"))
+                .timeout(Duration::from_secs(1))
+                .send()
+                .await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false);
+            if already_running {
+                println!("🥑 {APP_NAME} is already running at {existing_url}");
+                if !no_open {
+                    open_app_window(&existing_url);
+                }
+                return;
+            }
+            let mut bound = None;
+            for p in (port + 1)..=(port + 10) {
+                if let Ok(addr) = format!("{host}:{p}").parse::<SocketAddr>()
+                    && let Ok(l) = TcpListener::bind(addr).await
+                {
+                    bound = Some(l);
+                    break;
+                }
+            }
+            bound.unwrap_or_else(|| panic!("failed to bind {primary_addr} or fallback ports"))
+        }
+    };
+
     if env::var("AVACADOOH_NO_AUTO_OLLAMA").is_err() {
         tokio::spawn(ensure_ollama_ready(
             client.clone(),
             ollama_base.clone(),
             Arc::clone(&setup_status),
+            Arc::clone(&spawned_child),
         ));
     } else {
         *setup_status.write().await = "ready".to_string();
@@ -892,24 +1005,23 @@ async fn main() {
     };
     let app = build_router(state);
 
-    let addr: SocketAddr = format!("{host}:{port}")
-        .parse()
-        .expect("invalid bind address");
-    let listener = TcpListener::bind(addr)
-        .await
-        .expect("failed to bind TCP listener");
-
-    let open_host = if host == "0.0.0.0" { "127.0.0.1" } else { host.as_str() };
-    let local_url = format!("http://{open_host}:{port}");
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let local_url = format!("http://{open_host}:{bound_port}");
     println!("🥑 {APP_NAME} running at {local_url} (Ollama: {ollama_base})");
     if !no_open {
         open_app_window(&local_url);
     }
 
+    let child_cleanup = Arc::clone(&spawned_child);
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
             println!("\nShutting down {APP_NAME}...");
+            if let Ok(mut guard) = child_cleanup.lock()
+                && let Some(mut child) = guard.take()
+            {
+                let _ = child.kill();
+            }
         })
         .await
         .expect("server error");
