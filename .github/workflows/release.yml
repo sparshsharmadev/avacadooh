@@ -16,9 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Install WebKitGTK & GTK3 dev dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev rpm
-      - run: cargo test
-      - run: cargo build --release --features desktop
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev rpm
+      - run: cargo test --locked
+      - run: cargo build --locked --release --features desktop
       - name: Package Linux binary & tar.gz
         run: |
           cp target/release/avacadooh avacadooh-linux-x86_64
@@ -77,9 +77,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
-      - run: cargo build --release --features desktop
+      - run: cargo test --locked
+      - run: cargo build --locked --release --features desktop
       - run: copy target\release\avacadooh.exe avacadooh-windows-x86_64.exe
+      - name: Check the Windows release executable
+        shell: pwsh
+        run: |
+          $env:AVACADOOH_NO_AUTO_OLLAMA = "1"
+          $app = Start-Process -FilePath ".\avacadooh-windows-x86_64.exe" -ArgumentList "--no-open", "--port", "17860" -PassThru
+          try {
+            $health = $null
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              if ($app.HasExited) { throw "Avacadooh exited with code $($app.ExitCode)" }
+              try {
+                $health = Invoke-RestMethod "http://127.0.0.1:17860/api/health" -TimeoutSec 2
+                break
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if ($health.app -ne "Avacadooh") { throw "Avacadooh health endpoint did not respond" }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:

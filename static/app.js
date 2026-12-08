@@ -36,6 +36,14 @@
   let chatDialogTarget = null;
 
   let state = loadState();
+  const modelFromCatalog = new URLSearchParams(window.location.search).get("model");
+  if (modelFromCatalog) {
+    getActiveChat().model = modelFromCatalog;
+    saveState();
+    const url = new URL(window.location.href);
+    url.searchParams.delete("model");
+    window.history.replaceState(window.history.state, "", url);
+  }
 
   const els = {
     appShell: document.getElementById("appShell"),
@@ -89,6 +97,7 @@
     quickChips: document.getElementById("quickChips"),
     emptyDownloadPanel: document.getElementById("emptyDownloadPanel"),
     emptyDownloadList: document.getElementById("emptyDownloadList"),
+    emptyDownloadSub: document.getElementById("emptyDownloadSub"),
     toast: document.getElementById("toast"),
     attachmentBar: document.getElementById("attachmentBar"),
     chatForm: document.getElementById("chatForm"),
@@ -114,6 +123,8 @@
 
   let detectedBackend = { base: "", mode: "avacadooh" };
   let setupStatus = "";
+  let managedOllama = false;
+  let setupInProgress = false;
   let setupPollTimer = null;
 
   function getApiBase() {
@@ -464,7 +475,7 @@
 
     const modelName = meta
       ? (meta.label || modelId)
-      : (connection === "online" ? "No models" : connection === "checking" ? "Checking…" : "Connect Ollama");
+      : (setupInProgress ? "Setting up…" : (connection === "online" || managedOllama) ? "No models" : connection === "checking" ? "Checking…" : "Connect Ollama");
     els.tuneModelBadge.textContent = modelName;
     els.selectedModel.textContent = modelName;
     els.modelTrigger.setAttribute("aria-label", "Select model, " + modelName);
@@ -478,7 +489,7 @@
     els.ctx4kBtn.classList.toggle("active", ctx === 4096);
 
     els.promptInput.placeholder = !meta
-      ? (connection === "online" ? "Download a model below to start chatting" : "Connect Ollama to start chatting")
+      ? ((connection === "online" || managedOllama) ? "Download a model below to start chatting" : "Connect Ollama to start chatting")
       : meta.supports_vision
         ? `Ask ${modelName} (or drop an image)`
         : `Ask ${modelName} anything`;
@@ -1038,6 +1049,7 @@
 
   function modelStatus(modelId) {
     if (!modelId) {
+      if (setupInProgress) return "Setting up…";
       if (connection === "checking") return "Checking…";
       return connection === "online" ? "No models" : "Offline";
     }
@@ -1061,25 +1073,9 @@
           modelActivity = { modelId, phase: text };
           renderModelStatus();
         });
-      } else if (detectedBackend.mode === "ollama") {
-        await unloadOtherModel(modelId);
-        await fetch(`${getApiBase()}/api/generate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: modelId,
-            prompt: "",
-            stream: false,
-            keep_alive: "5m",
-            options: { num_ctx: state.numCtx || 2048 },
-          }),
-        });
       } else {
-        await fetch(`${getApiBase()}/api/load`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: modelId }),
-        });
+        if (detectedBackend.mode === "ollama") await unloadOtherModel(modelId);
+        await window.AvacadoohModels.load(getApiBase(), detectedBackend.mode, modelId, state.numCtx);
       }
     } finally {
       modelActivity = null;
@@ -1087,10 +1083,12 @@
   }
 
   async function downloadAndLoadModel(modelId) {
-    if (downloadState.has(modelId) || connection !== "online") return;
+    if (downloadState.size || (connection !== "online" && !managedOllama)) return;
+    const chat = getActiveChat();
     downloadState.set(modelId, "Starting…");
     renderModelOptions();
     renderEmptyDownloadPanel();
+    if (managedOllama && connection !== "online") await checkHealth();
 
     try {
       if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
@@ -1100,7 +1098,6 @@
           renderEmptyDownloadPanel();
         });
         await checkHealth();
-        const chat = getActiveChat();
         chat.model = modelId;
         saveState();
         showToast(`${modelCatalog[modelId]?.label || modelId} ready in browser`);
@@ -1108,55 +1105,19 @@
         return;
       }
 
-      const payload = detectedBackend.mode === "ollama"
-        ? { name: modelId, stream: true }
-        : { name: modelId };
-      const res = await fetch(`${getApiBase()}/api/pull`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok || !res.body) {
-        const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-        throw new Error(errData.error || `Download failed (${res.status})`);
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      const handlePullLine = (line) => {
-        if (!line.trim()) return;
-        const parsed = JSON.parse(line);
-        if (parsed.error) throw new Error(parsed.error);
-        let label = parsed.status || "Downloading…";
-        if (parsed.total > 0 && typeof parsed.completed === "number") {
-          const pct = Math.min(100, Math.round((parsed.completed / parsed.total) * 100));
-          label = `${pct}%`;
-        }
+      await window.AvacadoohModels.pull(getApiBase(), modelId, (label) => {
         downloadState.set(modelId, label);
         renderModelOptions();
         renderEmptyDownloadPanel();
-      };
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        lines.forEach(handlePullLine);
-      }
-      handlePullLine(buffer + decoder.decode());
+      });
 
       downloadState.set(modelId, "Loading…");
       renderModelOptions();
       renderEmptyDownloadPanel();
 
-      await checkHealth();
-      const chat = getActiveChat();
+      await loadModelIntoRam(modelId);
       chat.model = modelId;
       saveState();
-      await loadModelIntoRam(modelId);
       await checkHealth();
       showToast(`${modelCatalog[modelId]?.label || modelId} ready in memory`);
       setModelPicker(false, true);
@@ -1164,9 +1125,7 @@
       showToast(err.message || "Download failed");
     } finally {
       downloadState.delete(modelId);
-      renderModelOptions();
-      renderEmptyDownloadPanel();
-      updateModelUI();
+      await checkHealth();
     }
   }
 
@@ -1176,7 +1135,7 @@
     btn.className = "model-download-btn";
     const activeProgress = downloadState.get(model.id);
     btn.textContent = activeProgress || "Download";
-    btn.disabled = Boolean(activeProgress) || connection !== "online";
+    btn.disabled = downloadState.size > 0 || (connection !== "online" && !managedOllama);
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       downloadAndLoadModel(model.id);
@@ -1187,9 +1146,12 @@
   function renderEmptyDownloadPanel() {
     if (!els.emptyDownloadPanel || !els.emptyDownloadList) return;
     const installed = sortedInstalledModels();
-    const shouldShow = connection === "online" && installed.length === 0;
+    const shouldShow = (connection === "online" || managedOllama) && installed.length === 0;
     els.emptyDownloadPanel.classList.toggle("hidden", !shouldShow);
     if (!shouldShow) return;
+    els.emptyDownloadSub.textContent = managedOllama && connection !== "online" && setupStatus !== "ready"
+      ? (setupStatus || "Starting Ollama…")
+      : "Choose a model to download and start chatting.";
 
     const catalogSource = (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI)
       ? window.AvacadoohBrowserAI.MODELS
@@ -1283,7 +1245,7 @@
         ? `No local server found. Run the Avacadooh app or start Ollama with: OLLAMA_ORIGINS=${window.location.origin} ollama serve`
         : "Could not check Ollama. Try checking the connection again.";
     } else if (status === "Not installed") {
-      notice = (modelCatalog[modelId]?.label || modelId) + " is not installed. Run ollama pull " + modelId + ".";
+      notice = "Download a model to start chatting.";
     }
     if (els.modelNoticeText.textContent !== notice) els.modelNoticeText.textContent = notice;
     els.modelNotice.classList.toggle("hidden", !notice);
@@ -1359,9 +1321,11 @@
       detectedBackend = { base: resolved.base, mode: resolved.mode };
       const data = resolved.data;
       setupStatus = data.setup_status || "";
+      managedOllama = data.managed_ollama === true;
+      setupInProgress = data.setup_in_progress === true;
       connection = data.ollama_reachable ? "online" : "offline";
       clearTimeout(setupPollTimer);
-      if (connection === "offline" && setupStatus && setupStatus !== "ready" && !setupStatus.startsWith("Setup failed")) {
+      if (connection === "offline" && (setupInProgress || (managedOllama && downloadState.size))) {
         setupPollTimer = setTimeout(() => checkHealth(), 2000);
       }
       if (Array.isArray(data.models) && data.models.length > 0) {
@@ -1378,6 +1342,8 @@
       }
     } catch {
       connection = "disconnected";
+      managedOllama = false;
+      setupInProgress = false;
       modelCatalog = {};
     }
 
@@ -1388,7 +1354,7 @@
         ? loadedNames.map((name) => modelLabel(name)).join(", ") + " loaded"
         : (detectedBackend.mode === "browser" ? "Browser AI" : "Ready"))
       : connection === "offline"
-        ? (setupStatus && setupStatus !== "ready" ? "Setting up…" : "Offline")
+        ? (setupInProgress ? "Setting up…" : "Offline")
         : "Disconnected";
     if (els.statusText.textContent !== status) els.statusText.textContent = status;
     els.freeRamBtn.classList.toggle("hidden", !loadedNames.length);

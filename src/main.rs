@@ -15,12 +15,19 @@ use std::{
     collections::HashSet,
     env,
     net::SocketAddr,
-    path::PathBuf,
-    process::{Command, Stdio},
     sync::Arc,
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::RwLock};
+#[cfg(all(not(feature = "desktop"), target_os = "windows"))]
+use std::path::PathBuf;
+#[cfg(not(feature = "desktop"))]
+use std::process::Command;
+#[cfg(all(not(feature = "desktop"), not(target_os = "windows")))]
+use std::process::Stdio;
+use tokio::net::TcpListener;
+
+mod ollama;
+use ollama::OllamaSetup;
 
 const APP_NAME: &str = "Avacadooh";
 const FALLBACK_DEFAULT_MODEL: &str = "gemma3:1b-it-qat";
@@ -29,6 +36,7 @@ const DEFAULT_NUM_CTX: u64 = 2048;
 
 const INDEX_HTML: &[u8] = include_bytes!("../static/index.html");
 const MODELS_HTML: &[u8] = include_bytes!("../static/models.html");
+const MODEL_CLIENT_JS: &[u8] = include_bytes!("../static/model-client.js");
 const MODELS_JS: &[u8] = include_bytes!("../static/models.js");
 const BROWSER_AI_JS: &[u8] = include_bytes!("../static/browser-ai.js");
 const STYLES_CSS: &[u8] = include_bytes!("../static/styles.css");
@@ -55,7 +63,7 @@ struct DiscoveredModel {
 struct AppState {
     client: reqwest::Client,
     ollama_base: String,
-    setup_status: Arc<RwLock<String>>,
+    setup: Option<Arc<OllamaSetup>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -422,7 +430,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         .map(|n| n.get() as u64)
         .unwrap_or(4);
 
-    let setup_status = state.setup_status.read().await.clone();
+    let (setup_status, setup_in_progress) = state.setup.as_ref()
+        .map_or_else(|| ("ready".into(), false), |setup| setup.status());
 
     Json(json!({
         "app": APP_NAME,
@@ -435,6 +444,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "system_ram_gb": system_ram_gb,
         "cpu_threads": cpu_threads,
         "setup_status": setup_status,
+        "setup_in_progress": setup_in_progress,
+        "managed_ollama": state.setup.is_some(),
     }))
 }
 
@@ -493,11 +504,17 @@ async fn pull_handler(
         return json_error(StatusCode::BAD_REQUEST, "Model name is required");
     }
 
+    if let Some(setup) = &state.setup
+        && let Err(error) = setup.wait_until_ready().await
+    {
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, error);
+    }
+
     let url = format!("{}/api/pull", state.ollama_base);
     let upstream = match state
         .client
         .post(&url)
-        .json(&json!({ "name": model_id, "stream": true }))
+        .json(&json!({ "model": model_id, "stream": true }))
         .send()
         .await
     {
@@ -636,6 +653,9 @@ fn build_router(state: AppState) -> Router {
         .route("/models", get(serve_models_html))
         .route("/models.html", get(serve_models_html))
         .route("/models.js", get(serve_models_js))
+        .route("/model-client.js", get(|| async {
+            asset_response(MODEL_CLIENT_JS, "text/javascript; charset=utf-8")
+        }))
         .route("/browser-ai.js", get(serve_browser_ai_js))
         .route("/styles.css", get(serve_styles))
         .route("/app.js", get(serve_app_js))
@@ -688,252 +708,6 @@ fn parse_args() -> (String, u16, bool) {
     (host, port, no_open)
 }
 
-async fn ollama_ping(client: &reqwest::Client, ollama_base: &str) -> bool {
-    client
-        .get(format!("{ollama_base}/api/tags"))
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
-}
-
-fn find_ollama_binary() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(local_app) = env::var("LOCALAPPDATA") {
-            let p = PathBuf::from(local_app).join("Programs").join("Ollama").join("ollama.exe");
-            if p.exists() {
-                return Some(p);
-            }
-        }
-        if let Ok(pf) = env::var("ProgramFiles") {
-            let p = PathBuf::from(pf).join("Ollama").join("ollama.exe");
-            if p.exists() {
-                return Some(p);
-            }
-        }
-        return Command::new("where")
-            .arg("ollama.exe")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|s| PathBuf::from(s.trim())));
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        if let Ok(home) = env::var("HOME") {
-            let local = PathBuf::from(home).join(".local/share/avacadooh/bin/ollama");
-            if local.exists() {
-                return Some(local);
-            }
-        }
-        for candidate in ["/usr/local/bin/ollama", "/usr/bin/ollama"] {
-            let p = PathBuf::from(candidate);
-            if p.exists() {
-                return Some(p);
-            }
-        }
-        Command::new("which")
-            .arg("ollama")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|s| PathBuf::from(s.trim())))
-    }
-}
-
-fn spawn_ollama_serve(bin: &PathBuf) -> Option<std::process::Child> {
-    let mut cmd = Command::new(bin);
-    cmd.arg("serve")
-        .env("OLLAMA_ORIGINS", "*")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd.spawn().ok()
-}
-
-async fn install_ollama_portable(
-    client: &reqwest::Client,
-    setup_status: &Arc<RwLock<String>>,
-) -> Result<PathBuf, String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::io::Write;
-        let installer_path = env::temp_dir().join("OllamaSetup.exe");
-        let mut resp = client
-            .get("https://ollama.com/download/OllamaSetup.exe")
-            .send()
-            .await
-            .map_err(|e| format!("Failed to download OllamaSetup.exe: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("Ollama download HTTP {}", resp.status()));
-        }
-        let total = resp.content_length().unwrap_or(0);
-        let mut downloaded: u64 = 0;
-        let mut file = std::fs::File::create(&installer_path)
-            .map_err(|e| format!("Failed to create installer file: {e}"))?;
-        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Download error: {e}"))? {
-            file.write_all(&chunk)
-                .map_err(|e| format!("Failed to write installer: {e}"))?;
-            downloaded += chunk.len() as u64;
-            if total > 0 {
-                let pct = (downloaded.saturating_mul(100) / total).min(100);
-                *setup_status.write().await = format!("Downloading Ollama ({pct}%)…");
-            } else {
-                let mb = downloaded / 1_048_576;
-                *setup_status.write().await = format!("Downloading Ollama ({mb} MB)…");
-            }
-        }
-        drop(file);
-
-        *setup_status.write().await = "Installing Ollama…".to_string();
-        let installer_clone = installer_path.clone();
-        let status = tokio::task::spawn_blocking(move || {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            Command::new(&installer_clone)
-                .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .status()
-        })
-        .await
-        .map_err(|e| format!("Installer join error: {e}"))?
-        .map_err(|e| format!("Installer failed: {e}"))?;
-        if !status.success() {
-            return Err(format!("Ollama installer exited with {status}"));
-        }
-        return find_ollama_binary().ok_or_else(|| "Ollama installed but binary not found".to_string());
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (client, setup_status);
-        let home = env::var("HOME").map_err(|_| "HOME not set".to_string())?;
-        let base_dir = PathBuf::from(home).join(".local/share/avacadooh");
-        tokio::fs::create_dir_all(&base_dir)
-            .await
-            .map_err(|e| format!("Failed to create dir: {e}"))?;
-        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
-        let url = format!("https://ollama.com/download/ollama-linux-{arch}.tgz");
-        let script = format!("curl -fsSL '{url}' | tar -xz -C '{}'", base_dir.display());
-        let status = tokio::task::spawn_blocking(move || {
-            Command::new("sh").args(["-c", &script]).status()
-        })
-        .await
-        .map_err(|e| format!("Install join error: {e}"))?
-        .map_err(|e| format!("Failed to install Ollama: {e}"))?;
-        if !status.success() {
-            return Err(format!("Ollama download/extract failed ({status})"));
-        }
-        find_ollama_binary().ok_or_else(|| "Ollama extracted but binary not found".to_string())
-    }
-}
-
-async fn pull_starter_model_if_empty(
-    client: &reqwest::Client,
-    ollama_base: &str,
-    setup_status: &Arc<RwLock<String>>,
-) {
-    let (reachable, models, _) = fetch_installed_models(client, ollama_base).await;
-    if !reachable || !models.is_empty() {
-        return;
-    }
-
-    *setup_status.write().await = format!("Downloading starter model ({FALLBACK_DEFAULT_MODEL})…");
-    let pull_url = format!("{ollama_base}/api/pull");
-    let Ok(resp) = client
-        .post(&pull_url)
-        .json(&json!({ "name": FALLBACK_DEFAULT_MODEL, "stream": true }))
-        .send()
-        .await
-    else {
-        return;
-    };
-    if !resp.status().is_success() {
-        return;
-    }
-
-    let mut resp = resp;
-    let mut buf = String::new();
-    while let Ok(Some(chunk)) = resp.chunk().await {
-        buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(pos) = buf.find('\n') {
-            let line = buf[..pos].trim().to_string();
-            buf = buf[pos + 1..].to_string();
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
-                let completed = v.get("completed").and_then(|x| x.as_u64()).unwrap_or(0);
-                if total > 0 {
-                    let pct = (completed.saturating_mul(100) / total).min(100);
-                    *setup_status.write().await =
-                        format!("Downloading starter model ({FALLBACK_DEFAULT_MODEL}: {pct}%)…");
-                }
-            }
-        }
-    }
-
-    let _ = client
-        .post(format!("{ollama_base}/api/generate"))
-        .json(&json!({
-            "model": FALLBACK_DEFAULT_MODEL,
-            "prompt": "",
-            "stream": false,
-            "keep_alive": "5m"
-        }))
-        .send()
-        .await;
-}
-
-async fn ensure_ollama_ready(
-    client: reqwest::Client,
-    ollama_base: String,
-    setup_status: Arc<RwLock<String>>,
-    spawned_child: Arc<std::sync::Mutex<Option<std::process::Child>>>,
-) {
-    if ollama_ping(&client, &ollama_base).await {
-        pull_starter_model_if_empty(&client, &ollama_base, &setup_status).await;
-        *setup_status.write().await = "ready".to_string();
-        return;
-    }
-
-    if let Some(bin) = find_ollama_binary() {
-        *setup_status.write().await = "Starting Ollama…".to_string();
-        if let Some(child) = spawn_ollama_serve(&bin) {
-            *spawned_child.lock().unwrap() = Some(child);
-        }
-    } else {
-        *setup_status.write().await = "Installing Ollama (first-time setup)…".to_string();
-        match install_ollama_portable(&client, &setup_status).await {
-            Ok(bin) => {
-                *setup_status.write().await = "Starting Ollama…".to_string();
-                if let Some(child) = spawn_ollama_serve(&bin) {
-                    *spawned_child.lock().unwrap() = Some(child);
-                }
-            }
-            Err(err) => {
-                *setup_status.write().await = format!("Setup failed: {err}");
-                return;
-            }
-        }
-    }
-
-    for _ in 0..40 {
-        if ollama_ping(&client, &ollama_base).await {
-            pull_starter_model_if_empty(&client, &ollama_base, &setup_status).await;
-            *setup_status.write().await = "ready".to_string();
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    *setup_status.write().await = "Ollama took too long to start".to_string();
-}
-
 #[cfg(not(feature = "desktop"))]
 fn open_app_window(url: &str) {
     let app_arg = format!("--app={url}");
@@ -967,11 +741,12 @@ fn run_desktop_window(url: &str) {
         dpi::LogicalSize,
         event::{Event, WindowEvent},
         event_loop::{ControlFlow, EventLoop},
+        platform::run_return::EventLoopExtRunReturn,
         window::WindowBuilder,
     };
     use wry::WebViewBuilder;
 
-    let event_loop = EventLoop::new();
+    let mut event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title(APP_NAME)
         .with_inner_size(LogicalSize::new(1120.0, 760.0))
@@ -990,7 +765,7 @@ fn run_desktop_window(url: &str) {
         builder.build_gtk(vbox).expect("failed to build gtk webview")
     };
 
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run_return(|event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         if let Event::WindowEvent {
             event: WindowEvent::CloseRequested,
@@ -1005,9 +780,13 @@ fn run_desktop_window(url: &str) {
 fn main() {
     let (host, port, no_open) = parse_args();
     let ollama_base = env::var("OLLAMA_HOST")
-        .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string())
-        .trim_end_matches('/')
-        .to_string();
+        .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
+    let ollama_base = ollama_base.trim();
+    let ollama_base = if ollama_base.contains("://") {
+        ollama_base.trim_end_matches('/').to_string()
+    } else {
+        format!("http://{}", ollama_base.trim_end_matches('/'))
+    };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -1018,9 +797,6 @@ fn main() {
         .connect_timeout(Duration::from_secs(5))
         .build()
         .expect("failed to build HTTP client");
-
-    let setup_status = Arc::new(RwLock::new("Starting…".to_string()));
-    let spawned_child = Arc::new(std::sync::Mutex::new(None));
 
     let open_host = if host == "0.0.0.0" { "127.0.0.1" } else { host.as_str() };
     let primary_addr: SocketAddr = format!("{host}:{port}")
@@ -1071,23 +847,20 @@ fn main() {
         Err(None) => unreachable!(),
     };
 
-    if env::var("AVACADOOH_NO_AUTO_OLLAMA").is_err() {
-        rt.spawn(ensure_ollama_ready(
-            client.clone(),
-            ollama_base.clone(),
-            Arc::clone(&setup_status),
-            Arc::clone(&spawned_child),
-        ));
+    let setup = if env::var_os("AVACADOOH_NO_AUTO_OLLAMA").is_none() {
+        OllamaSetup::new(client.clone(), &ollama_base)
     } else {
-        rt.block_on(async {
-            *setup_status.write().await = "ready".to_string();
-        });
+        None
+    };
+    if let Some(setup) = &setup {
+        let _runtime = rt.enter();
+        setup.start();
     }
 
     let state = AppState {
         client,
         ollama_base: ollama_base.clone(),
-        setup_status,
+        setup: setup.clone(),
     };
     let app = build_router(state);
 
@@ -1097,17 +870,12 @@ fn main() {
 
     #[cfg(feature = "desktop")]
     if !no_open {
-        let server_url = local_url.clone();
-        std::thread::spawn(move || {
-            rt.block_on(async move {
-                let _ = axum::serve(listener, app).await;
-            });
+        rt.spawn(async move {
+            let _ = axum::serve(listener, app).await;
         });
-        run_desktop_window(&server_url);
-        if let Ok(mut guard) = spawned_child.lock()
-            && let Some(mut child) = guard.take()
-        {
-            let _ = child.kill();
+        run_desktop_window(&local_url);
+        if let Some(setup) = &setup {
+            setup.stop();
         }
         return;
     }
@@ -1117,16 +885,13 @@ fn main() {
         open_app_window(&local_url);
     }
 
-    let child_cleanup = Arc::clone(&spawned_child);
     rt.block_on(async move {
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 let _ = tokio::signal::ctrl_c().await;
                 println!("\nShutting down {APP_NAME}...");
-                if let Ok(mut guard) = child_cleanup.lock()
-                    && let Some(mut child) = guard.take()
-                {
-                    let _ = child.kill();
+                if let Some(setup) = setup {
+                    setup.stop();
                 }
             })
             .await
@@ -1214,7 +979,7 @@ mod tests {
         let state = AppState {
             client: reqwest::Client::new(),
             ollama_base,
-            setup_status: Arc::new(RwLock::new("ready".to_string())),
+            setup: None,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

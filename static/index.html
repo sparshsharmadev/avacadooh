@@ -268,7 +268,7 @@
           <section class="empty-download-panel hidden" id="emptyDownloadPanel" aria-label="Download local models">
             <div class="empty-download-head">
               <h2>No local models installed yet</h2>
-              <p id="emptyDownloadSub">Pick a model below (sorted by RAM) to download and load it directly into Ollama.</p>
+              <p id="emptyDownloadSub" role="status">Choose a model to download and start chatting.</p>
             </div>
             <div class="empty-download-list" id="emptyDownloadList"></div>
           </section>
@@ -301,6 +301,7 @@
   </dialog>
 
   <script src="/browser-ai.js"></script>
+  <script src="/model-client.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

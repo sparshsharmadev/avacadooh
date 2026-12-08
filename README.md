@@ -17,36 +17,22 @@ A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio
 
 ---
 
-## Prerequisites
+## Download and Run
 
-1. Install **[Ollama](https://ollama.com)** and start it:
-   ```bash
-   ollama serve
-   ```
-2. Pull at least one local model (for example, a fast 1B model for 8 GB laptops or an 8B model for 16 GB laptops):
-   ```bash
-   ollama pull gemma3:1b-it-qat
-   ```
-
----
-
-## Option 1: Download Prebuilt App (No Rust Required)
-
-Grab the latest build for your platform from **[GitHub Releases](https://github.com/sparshsharmadev/avacadooh/releases)**:
+Get the desktop app for your platform from [GitHub Releases](https://github.com/sparshsharmadev/avacadooh/releases). Open **Models** and choose **Download** on the model you want. Avacadooh reuses a running Ollama server or installs and starts Ollama in your user account. It downloads your selected model, loads it, and opens chat. The first setup needs internet access and disk space for both Ollama and the model.
 
 ### Linux
+
+Install the Fedora RPM or extract the Linux archive and launch the binary:
+
 ```bash
-chmod +x avacadooh
-./avacadooh
+chmod +x avacadooh-linux-x86_64
+./avacadooh-linux-x86_64
 ```
-Then open **http://127.0.0.1:7860**.
 
 ### Windows
-Run the downloaded `avacadooh.exe` in PowerShell or Command Prompt:
-```powershell
-.\avacadooh.exe
-```
-Then open **http://127.0.0.1:7860**.
+
+Double-click `avacadooh-windows-x86_64.exe`.
 
 ### Android
 1. Download the `.apk` from **[Releases](https://github.com/sparshsharmadev/avacadooh/releases)** and install it on your phone.
@@ -59,7 +45,7 @@ Then open **http://127.0.0.1:7860**.
 
 ---
 
-## Option 2: Build & Run from Source
+## Build & Run from Source
 
 Requires [Rust / Cargo](https://rustup.rs/).
 
@@ -85,6 +71,7 @@ Open **http://127.0.0.1:7860**.
 | `HOST` | `127.0.0.1` | Bind address (set to `0.0.0.0` for LAN/phone access) |
 | `PORT` | `7860` | HTTP server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Upstream Ollama API URL |
+| `AVACADOOH_NO_AUTO_OLLAMA` | Unset | Set to disable automatic Ollama setup and startup |
 
 Example:
 ```bash
@@ -95,7 +82,7 @@ HOST=0.0.0.0 PORT=7860 OLLAMA_HOST=http://127.0.0.1:11434 ./target/release/avaca
 
 ## Supported Local Models (Examples by RAM)
 
-Avacadooh works with **any** model installed in Ollama. Recommended tiers:
+Avacadooh can download the models listed in the app and discover other models installed in Ollama. A model's ability to run depends on available memory, and larger models need more disk space and can generate more slowly. The RAM tiers are estimates.
 
 | System RAM | Recommended Models |
 |---|---|
