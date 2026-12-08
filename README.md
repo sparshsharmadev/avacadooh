@@ -2,7 +2,7 @@
 
 A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio` + `reqwest`) with an embedded zero-framework web UI for running **any** local Ollama model on your laptop, desktop, or phone.
 
-- **Live Website & Downloads:** https://sparshsharmadev.github.io/avacadooh/
+- **Live Website & Downloads:** https://avacadooh.web.app
 - **Portfolio Case Study:** https://sparshsharma.lol/case-avacadooh
 
 ---
