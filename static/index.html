@@ -83,20 +83,11 @@
 
           <div class="menu-anchor model-picker" id="modelPicker">
             <button class="model-trigger" id="modelTrigger" type="button" aria-controls="modelOptions" aria-expanded="false" aria-label="Select model" aria-describedby="selectedModelStatus">
-              <span id="selectedModel">Gemma 1B</span>
+              <span id="selectedModel">Checking…</span>
               <span class="model-trigger-state" id="selectedModelStatus">Checking…</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
             </button>
-            <div class="popover model-options hidden" id="modelOptions" role="group" aria-label="Local models">
-              <button class="model-option" id="optModel1B" type="button" aria-pressed="true">
-                <span><strong>Gemma 3 1B</strong><small>Fast everyday chat · Text · 1.0 GB</small></span>
-                <span class="model-option-state" id="modelStatus1B">Checking…</span>
-              </button>
-              <button class="model-option" id="optModel4B" type="button" aria-pressed="false">
-                <span><strong>Gemma 3 4B</strong><small>Text and image inputs · 4.0 GB</small></span>
-                <span class="model-option-state" id="modelStatus4B">Checking…</span>
-              </button>
-            </div>
+            <div class="popover model-options hidden" id="modelOptions" role="group" aria-label="Local models"></div>
           </div>
         </div>
 
@@ -124,15 +115,15 @@
             <div class="popover tune-popover hidden" id="tunePopover" role="dialog" aria-label="Settings">
               <div class="tune-head">
                 <span class="tune-title">Controls</span>
-                <span class="tune-badge" id="tuneModelBadge">Gemma 1B</span>
+                <span class="tune-badge" id="tuneModelBadge">Model</span>
               </div>
 
               <div class="tune-card">
                 <div class="tune-card-text">
                   <span class="tune-card-title">Think harder</span>
-                  <span class="tune-card-desc">Use Gemma 3 4B for deeper reasoning &amp; vision</span>
+                  <span class="tune-card-desc">Switch to a larger installed model</span>
                 </div>
-                <button class="switch" id="thinkHarderSwitch" type="button" role="switch" aria-checked="false" aria-label="Think harder with Gemma 3 4B">
+                <button class="switch" id="thinkHarderSwitch" type="button" role="switch" aria-checked="false" aria-label="Think harder with larger model">
                   <span class="switch-knob"></span>
                 </button>
               </div>
@@ -191,7 +182,7 @@
             </div>
             <form class="composer" id="chatForm">
               <div class="composer-sheen" aria-hidden="true"></div>
-              <div class="drop-banner hidden" id="dropBanner">Drop image to attach (Gemma 3 4B)</div>
+              <div class="drop-banner hidden" id="dropBanner">Drop image to attach (vision model)</div>
 
               <div class="attach-strip hidden" id="attachmentBar"></div>
 
@@ -199,7 +190,7 @@
                 id="promptInput"
                 rows="1"
                 placeholder="Ask anything"
-                aria-label="Message Gemma"
+                aria-label="Message Avacadooh"
                 autocomplete="off"
               ></textarea>
 
@@ -212,14 +203,14 @@
                     multiple
                     hidden
                   />
-                  <button class="attach-btn" id="attachBtn" type="button" title="Attach image (switches to Gemma 3 4B)" aria-label="Attach image">
+                  <button class="attach-btn" id="attachBtn" type="button" title="Attach image (uses a vision model)" aria-label="Attach image">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                       <line x1="12" y1="5" x2="12" y2="19"/>
                       <line x1="5" y1="12" x2="19" y2="12"/>
                     </svg>
                     <span>Image</span>
                   </button>
-                  <span class="vision-indicator hidden" id="visionIndicator">Gemma 4B</span>
+                  <span class="vision-indicator hidden" id="visionIndicator">Vision</span>
                 </div>
 
                 <div class="composer-right">

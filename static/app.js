@@ -431,6 +431,11 @@
     els.visionIndicator.classList.toggle("hidden", pendingImages.length === 0);
   }
 
+  function modelLabel(modelId) {
+    if (!modelId) return "Assistant";
+    return modelCatalog[modelId]?.label || formatModelLabel(modelId) || modelId;
+  }
+
   function findVisionModelId() {
     if (modelCatalog[MODEL_4B]?.supports_vision) return MODEL_4B;
     const match = Object.values(modelCatalog).find((m) => m.supports_vision);
@@ -576,7 +581,7 @@
 
   function conversationMarkdown(chat) {
     const turns = chat.messages.map((msg) => {
-      const speaker = msg.role === "user" ? "You" : modelCatalog[msg.model]?.label || "Gemma";
+      const speaker = msg.role === "user" ? "You" : modelLabel(msg.model);
       const parts = ["## " + speaker];
       if (msg.content) parts.push(msg.content);
       const previews = (msg.imagePreviews || []).filter((src) =>
@@ -874,7 +879,7 @@
     }
 
     const info = document.createElement("span");
-    const model = msg.model === MODEL_4B ? "Gemma 3 4B" : "Gemma 3 1B";
+    const model = modelLabel(msg.model);
     info.textContent = [model, msg.stats, msg.stopped ? "Stopped" : ""].filter(Boolean).join(" · ");
     metaBar.appendChild(info);
     turn.appendChild(metaBar);
@@ -1017,8 +1022,8 @@
   function selectModel(modelId) {
     if (activeController) return;
     const chat = getActiveChat();
-    if (modelId === DEFAULT_MODEL && pendingImages.length) {
-      showToast("Remove the images to switch to Gemma 1B");
+    if (!modelCatalog[modelId]?.supports_vision && pendingImages.length) {
+      showToast(`Remove images to switch to ${modelLabel(modelId)}`);
       return;
     }
     closePopovers();
@@ -1481,7 +1486,7 @@
 
     setStreamingUI(true);
     if (focusStop) els.stopBtn.focus({ preventScroll: true });
-    const label = modelId === MODEL_4B ? "Gemma 4B" : "Gemma 1B";
+    const label = modelLabel(modelId);
     els.perfStats.textContent = isWarm ? "Generating…" : `Loading ${label}…`;
 
     let renderFrame = 0;
@@ -1563,7 +1568,7 @@
         const tokPerSec = lastChunk.eval_count / (lastChunk.eval_duration / 1e9);
         assistantMsg.stats = `${tokPerSec.toFixed(1)} tok/s`;
       }
-      if (!assistantMsg.content.trim()) throw new Error("Gemma returned no text.");
+      if (!assistantMsg.content.trim()) throw new Error(`${modelLabel(modelId)} returned no text.`);
       els.perfStats.textContent = "";
     } catch (err) {
       if (err.name === "AbortError") {
@@ -1615,9 +1620,12 @@
         reader.readAsDataURL(file);
       })));
       if (activeController || chat !== getActiveChat() || attachments !== pendingImages) return;
-      if (chat.model !== MODEL_4B) {
-        selectModel(MODEL_4B);
-        showToast("Using Gemma 3 4B for images");
+      if (!modelCatalog[chat.model]?.supports_vision) {
+        const visionId = findVisionModelId();
+        if (visionId && modelCatalog[visionId]) {
+          selectModel(visionId);
+          showToast(`Using ${modelLabel(visionId)} for images`);
+        }
       }
       pendingImages.push(...added);
       renderAttachments();
@@ -1708,11 +1716,15 @@
   compactSidebar.addEventListener("change", () => setMobileSidebar(false));
 
   els.thinkHarderSwitch.addEventListener("click", () => {
+    const installed = sortedInstalledModels();
+    if (installed.length < 2) return;
     const chat = getActiveChat();
-    const next = chat.model === MODEL_4B ? DEFAULT_MODEL : MODEL_4B;
+    const lightest = installed[0].id;
+    const largest = installed[installed.length - 1].id;
+    const next = chat.model === largest ? lightest : largest;
     selectModel(next);
     if (getActiveChat().model !== next) return;
-    showToast(next === MODEL_4B ? "Think harder: Gemma 3 4B" : "Fast mode: Gemma 3 1B");
+    showToast(`Switched to ${modelLabel(next)}`);
   });
 
   els.sidebarBackdrop.addEventListener("click", closeSidebar);
