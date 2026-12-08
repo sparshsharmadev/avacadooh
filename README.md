@@ -2,22 +2,100 @@
 
 A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio` + `reqwest`) with an embedded zero-framework web UI for running **any** local Ollama model on your laptop, desktop, or phone.
 
-Live portfolio page: **https://sparshsharmadev.github.io/avacadooh/**
+- **Live Website & Downloads:** https://sparshsharmadev.github.io/avacadooh/
+- **Portfolio Case Study:** https://sparshsharma.lol/case-avacadooh
 
 ---
 
 ## Key Features
-* **Universal Local Model Discovery:** Automatically detects every model installed in Ollama (`/api/tags`), displays size, parameter count, and vision support, and lets you switch between them seamlessly.
-* **RAM-Safe Auto-Unload:** Automatically unloads inactive models (`keep_alive: 0`) when switching so 8 GB laptops don't hit SSD swap.
-* **Vision & File Support:** Attach, paste, or drag-and-drop images for multimodal models (`gemma3:4b+`, `llava`, `moondream`, `qwen2.5vl`, `llama3.2-vision`, etc.).
-* **Minimal Dual-Theme UI:** Absolute Black (`#000000`) and Warm Beige (`#eae2d0`) themes, keyboard shortcuts (`⌘K` / `Ctrl+K`), conversation search, pinning, renaming, JSON/Markdown export, and live `tok/s` speed.
-* **Single Binary + LAN/Mobile Ready:** Frontend assets are embedded directly into the Rust binary with CORS enabled and a configurable **Server URL** for mobile/LAN clients.
+
+- **Universal Local Model Discovery:** Automatically queries Ollama (`/api/tags` and `/api/ps`) to list every installed model with size, parameter count, quantization, and vision capability.
+- **RAM-Safe Auto-Unload:** Automatically unloads inactive models (`keep_alive: 0`) when switching so 8 GB and 16 GB laptops don't hit SSD swap.
+- **Vision & File Attachments:** Paste, attach, or drag-and-drop images when using multimodal models (`gemma3:4b+`, `llava`, `moondream`, `qwen2.5vl`, `llama3.2-vision`).
+- **Minimal Dual-Theme UI:** Pure Black (`#000000`) and Warm Beige (`#eae2d0`) themes, `⌘K` / `Ctrl+K` command palette, conversation search, pinning, renaming, JSON/Markdown export, and live `tok/s` telemetry.
+- **Single Binary + LAN/Mobile Ready:** Frontend assets are embedded directly into the Rust binary (`include_bytes!`) with permissive CORS and a configurable **Server URL** for Android/LAN clients.
 
 ---
 
-## Supported Local Models (Examples)
+## Prerequisites
 
-Avacadooh works with **any** model pulled in Ollama. Recommended tiers by system RAM:
+1. Install **[Ollama](https://ollama.com)** and start it:
+   ```bash
+   ollama serve
+   ```
+2. Pull at least one local model (for example, a fast 1B model for 8 GB laptops or an 8B model for 16 GB laptops):
+   ```bash
+   ollama pull gemma3:1b-it-qat
+   ```
+
+---
+
+## Option 1: Download Prebuilt App (No Rust Required)
+
+Grab the latest build for your platform from **[GitHub Releases](https://github.com/sparshsharmadev/avacadooh/releases)**:
+
+### Linux
+```bash
+chmod +x avacadooh
+./avacadooh
+```
+Then open **http://127.0.0.1:7860**.
+
+### Windows
+Run the downloaded `avacadooh.exe` in PowerShell or Command Prompt:
+```powershell
+.\avacadooh.exe
+```
+Then open **http://127.0.0.1:7860**.
+
+### Android
+1. Download the `.apk` from **[Releases](https://github.com/sparshsharmadev/avacadooh/releases)** and install it on your phone.
+2. On your laptop/desktop (same Wi-Fi network), start Avacadooh bound to all network interfaces:
+   ```bash
+   HOST=0.0.0.0 PORT=7860 ./avacadooh
+   ```
+3. Find your computer's local IP (`hostname -I` on Linux, `ipconfig` on Windows).
+4. In the Android app, open **Controls → Server URL** and enter `http://<YOUR-PC-IP>:7860`.
+
+---
+
+## Option 2: Build & Run from Source
+
+Requires [Rust / Cargo](https://rustup.rs/).
+
+```bash
+git clone https://github.com/sparshsharmadev/avacadooh.git
+cd avacadooh
+cargo run --release
+```
+
+Open **http://127.0.0.1:7860**.
+
+### Convenience Launchers
+- **Quick start script (Linux):** `./start.sh`
+- **Desktop app launcher (Linux):** `./linux/avacadooh-desktop.sh`
+- **Android Capacitor project:** see [mobile/](mobile/) (shares the exact same `static/` frontend).
+
+---
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Description |
+|---|---|---|
+| `HOST` | `127.0.0.1` | Bind address (set to `0.0.0.0` for LAN/phone access) |
+| `PORT` | `7860` | HTTP server port |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Upstream Ollama API URL |
+
+Example:
+```bash
+HOST=0.0.0.0 PORT=7860 OLLAMA_HOST=http://127.0.0.1:11434 ./target/release/avacadooh
+```
+
+---
+
+## Supported Local Models (Examples by RAM)
+
+Avacadooh works with **any** model installed in Ollama. Recommended tiers:
 
 | System RAM | Recommended Models |
 |---|---|
@@ -27,36 +105,8 @@ Avacadooh works with **any** model pulled in Ollama. Recommended tiers by system
 
 ---
 
-## Quick Start
+## Testing
 
-1. Make sure [Ollama](https://ollama.com) is installed and running (`ollama serve`) with at least one model pulled (e.g. `ollama pull gemma3:1b-it-qat`).
-2. Run Avacadooh from source or grab a prebuilt binary from [Releases](https://github.com/sparshsharmadev/avacadooh/releases):
-
-```bash
-cargo run --release
-```
-
-Open **http://127.0.0.1:7860**.
-
-### Options
-```bash
-# Bind to all interfaces for mobile/LAN access
-HOST=0.0.0.0 PORT=7860 ./target/release/avacadooh
-
-# Custom Ollama host
-OLLAMA_HOST=http://127.0.0.1:11434 ./target/release/avacadooh
-```
-
----
-
-## Platforms
-* **Linux:** Native single binary + `.desktop` launcher ([linux/avacadooh-desktop.sh](linux/avacadooh-desktop.sh)).
-* **Windows:** Native `.exe` binary (built via `cargo build --release` or downloaded from [Releases](https://github.com/sparshsharmadev/avacadooh/releases)).
-* **Android:** Capacitor wrapper in [mobile/](mobile/) sharing the exact same `static/` UI, connecting to your PC's Avacadooh server over Wi-Fi via **Controls → Server URL**.
-
----
-
-## Tests
 ```bash
 cargo test
 ```
