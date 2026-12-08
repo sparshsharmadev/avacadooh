@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="black">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <title>Models — Avacadooh</title>
+  <link rel="icon" type="image/vnd.microsoft.icon" href="/favicon.ico?v=2" sizes="16x16 32x32 48x48" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=2" sizes="64x64" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="models-body">
+  <div class="models-page" id="modelsPage">
+    <div class="cherry-floor" aria-hidden="true">
+      <div class="cherry-floor-current"></div>
+      <div class="cherry-floor-pulse"></div>
+    </div>
+    <div class="cherry-ambient" aria-hidden="true">
+      <div class="cherry-field"></div>
+      <div class="cherry-pulse"></div>
+    </div>
+
+    <header class="models-topbar">
+      <div class="models-brand">
+        <a href="/" class="models-back-link">← Back to Chat</a>
+        <div class="brand-lockup">
+          <img class="brand-mark" src="/avacadooh-neuron.png" width="34" height="34" alt="" />
+          <span class="brand-name">Avacadooh</span>
+        </div>
+      </div>
+
+      <div class="models-topbar-right">
+        <span class="models-conn-pill" id="connPill">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="statusText">Checking…</span>
+        </span>
+        <button class="icon-btn" id="themeToggleBtn" type="button" title="Switch Black / Beige" aria-label="Switch theme">
+          <svg id="themeIconSun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+          <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="models-content">
+      <section class="models-hero">
+        <h1>Local AI Models</h1>
+        <p>Sorted by system RAM requirement. Download any model directly to Ollama and load it into memory.</p>
+      </section>
+
+      <section class="models-connect-card" aria-label="Server connection and custom pull">
+        <div class="models-connect-row">
+          <label class="models-field">
+            <span>Server URL (optional for LAN / phone)</span>
+            <input type="url" id="serverUrlInput" placeholder="http://192.168.1.10:7860" autocomplete="off" />
+          </label>
+          <button class="models-action-btn" id="connectBtn" type="button">Connect</button>
+          <button class="models-action-btn secondary" id="freeRamBtn" type="button">Free RAM</button>
+        </div>
+
+        <form class="models-pull-form" id="customPullForm">
+          <label class="models-field">
+            <span>Pull any Ollama model by tag</span>
+            <input type="text" id="customModelInput" placeholder="e.g. phi4:14b or qwen2.5:3b" autocomplete="off" />
+          </label>
+          <button class="models-action-btn" id="customPullBtn" type="submit">Download</button>
+        </form>
+
+        <div class="models-phone-tip hidden" id="phoneTip"></div>
+      </section>
+
+      <div id="modelsCatalog"></div>
+    </main>
+
+    <div class="toast hidden" id="toast"></div>
+  </div>
+
+  <script defer src="/models.js"></script>
+</body>
+</html>

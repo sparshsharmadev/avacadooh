@@ -23,6 +23,8 @@ const MAX_CHAT_BODY_BYTES: usize = 25 * 1024 * 1024;
 const DEFAULT_NUM_CTX: u64 = 2048;
 
 const INDEX_HTML: &[u8] = include_bytes!("../static/index.html");
+const MODELS_HTML: &[u8] = include_bytes!("../static/models.html");
+const MODELS_JS: &[u8] = include_bytes!("../static/models.js");
 const STYLES_CSS: &[u8] = include_bytes!("../static/styles.css");
 const APP_JS: &[u8] = include_bytes!("../static/app.js");
 const BRAND_MARK: &[u8] = include_bytes!("../static/avacadooh-neuron.png");
@@ -224,6 +226,14 @@ fn asset_response(bytes: &'static [u8], content_type: &'static str) -> Response 
 
 async fn serve_index() -> Response {
     asset_response(INDEX_HTML, "text/html; charset=utf-8")
+}
+
+async fn serve_models_html() -> Response {
+    asset_response(MODELS_HTML, "text/html; charset=utf-8")
+}
+
+async fn serve_models_js() -> Response {
+    asset_response(MODELS_JS, "application/javascript; charset=utf-8")
 }
 
 async fn serve_styles() -> Response {
@@ -570,6 +580,9 @@ fn add_cors_headers(resp: &mut Response) {
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(serve_index))
+        .route("/models", get(serve_models_html))
+        .route("/models.html", get(serve_models_html))
+        .route("/models.js", get(serve_models_js))
         .route("/styles.css", get(serve_styles))
         .route("/app.js", get(serve_app_js))
         .route("/avacadooh-neuron.png", get(serve_brand_mark))

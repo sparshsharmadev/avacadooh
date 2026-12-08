@@ -1930,13 +1930,17 @@
       const viewport = window.visualViewport;
       if (viewport.scale === 1) {
         els.appShell.style.setProperty("--app-height", `${viewport.height}px`);
+        els.appShell.style.top = `${viewport.offsetTop}px`;
         els.appShell.classList.toggle("compact-height", viewport.height < 460);
+        if (window.scrollY !== 0) window.scrollTo(0, 0);
       } else {
         els.appShell.style.removeProperty("--app-height");
+        els.appShell.style.top = "0px";
         els.appShell.classList.remove("compact-height");
       }
     };
     window.visualViewport.addEventListener("resize", fitViewport);
+    window.visualViewport.addEventListener("scroll", fitViewport);
     fitViewport();
   }
 
