@@ -333,6 +333,38 @@ async fn unload_other_loaded_models(
     }
 }
 
+fn detect_system_ram_gb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+        for line in meminfo.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+                return Some((kb + 524_287) / 1_048_576);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(out) = std::process::Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
+        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+            return Some((bytes + 536_870_911) / 1_073_741_824);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(out) = std::process::Command::new("wmic")
+        .args(["ComputerSystem", "get", "TotalPhysicalMemory", "/value"])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if let Some(val) = line.strip_prefix("TotalPhysicalMemory=") {
+                if let Ok(bytes) = val.trim().parse::<u64>() {
+                    return Some((bytes + 536_870_911) / 1_073_741_824);
+                }
+            }
+        }
+    }
+    None
+}
+
 async fn health_handler(State(state): State<AppState>) -> Json<Value> {
     let (reachable, raw_models, error) =
         fetch_installed_models(&state.client, &state.ollama_base).await;
@@ -374,6 +406,11 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         .map(|m| m.id.clone())
         .unwrap_or_else(|| FALLBACK_DEFAULT_MODEL.to_string());
 
+    let system_ram_gb = detect_system_ram_gb();
+    let cpu_threads = std::thread::available_parallelism()
+        .map(|n| n.get() as u64)
+        .unwrap_or(4);
+
     Json(json!({
         "app": APP_NAME,
         "ollama_reachable": reachable,
@@ -382,6 +419,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "default_model": default_model,
         "loaded_models": loaded,
         "models": discovered,
+        "system_ram_gb": system_ram_gb,
+        "cpu_threads": cpu_threads,
     }))
 }
 

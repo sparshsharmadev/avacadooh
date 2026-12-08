@@ -2,22 +2,40 @@
   const STORAGE_KEY = "avacadooh.state.v7";
 
   const CATALOG = [
-    { id: "gemma3:1b-it-qat", label: "Gemma 3 1B", ramGb: 8, size: "1.0 GB", supports_vision: false, note: "Fastest everyday chat" },
-    { id: "deepseek-r1:1.5b", label: "DeepSeek-R1 1.5B", ramGb: 8, size: "1.1 GB", supports_vision: false, note: "Lightweight reasoning" },
-    { id: "qwen3:1.7b", label: "Qwen 3 1.7B", ramGb: 8, size: "1.4 GB", supports_vision: false, note: "Compact general + reasoning" },
-    { id: "qwen2.5-coder:3b", label: "Qwen 2.5 Coder 3B", ramGb: 8, size: "1.9 GB", supports_vision: false, note: "Fast local coding" },
-    { id: "llama3.2:3b", label: "Llama 3.2 3B", ramGb: 8, size: "2.0 GB", supports_vision: false, note: "Balanced 3B assistant" },
-    { id: "gemma3:4b-it-qat", label: "Gemma 3 4B", ramGb: 8, size: "4.0 GB", supports_vision: true, note: "Vision + text" },
-    { id: "mistral:7b", label: "Mistral 7B", ramGb: 16, size: "4.1 GB", supports_vision: false, note: "Classic 7B general" },
-    { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", ramGb: 16, size: "4.7 GB", supports_vision: false, note: "Strong coding model" },
-    { id: "llama3.1:8b", label: "Llama 3.1 8B", ramGb: 16, size: "4.9 GB", supports_vision: false, note: "Meta 8B general" },
-    { id: "deepseek-r1:8b", label: "DeepSeek-R1 8B", ramGb: 16, size: "4.9 GB", supports_vision: false, note: "Deep reasoning" },
-    { id: "qwen3:8b", label: "Qwen 3 8B", ramGb: 16, size: "5.2 GB", supports_vision: false, note: "All-rounder for 16 GB" },
-    { id: "gemma2:9b", label: "Gemma 2 9B", ramGb: 16, size: "5.4 GB", supports_vision: false, note: "Writing & analysis" },
-    { id: "gemma3:12b", label: "Gemma 3 12B", ramGb: 32, size: "8.1 GB", supports_vision: true, note: "Multimodal 12B" },
-    { id: "qwen3:14b", label: "Qwen 3 14B", ramGb: 32, size: "9.3 GB", supports_vision: false, note: "Heavy reasoning & coding" },
-    { id: "gemma3:27b", label: "Gemma 3 27B", ramGb: 32, size: "17 GB", supports_vision: true, note: "Flagship vision + text" },
-    { id: "qwen3:32b", label: "Qwen 3 32B", ramGb: 32, size: "20 GB", supports_vision: false, note: "Maximum local reasoning" },
+    // 8 GB RAM tier
+    { id: "qwen2.5:0.5b", label: "Qwen 2.5 0.5B", ramGb: 8, size: "0.4 GB", sizeGb: 0.4, supports_vision: false, note: "Ultra-fast micro assistant" },
+    { id: "gemma3:1b-it-qat", label: "Gemma 3 1B", ramGb: 8, size: "1.0 GB", sizeGb: 1.0, supports_vision: false, note: "Fastest everyday chat" },
+    { id: "deepseek-r1:1.5b", label: "DeepSeek-R1 1.5B", ramGb: 8, size: "1.1 GB", sizeGb: 1.1, supports_vision: false, note: "Lightweight step-by-step reasoning" },
+    { id: "llama3.2:1b", label: "Llama 3.2 1B", ramGb: 8, size: "1.3 GB", sizeGb: 1.3, supports_vision: false, note: "Compact Meta 1B assistant" },
+    { id: "qwen3:1.7b", label: "Qwen 3 1.7B", ramGb: 8, size: "1.4 GB", sizeGb: 1.4, supports_vision: false, note: "Compact general + reasoning" },
+    { id: "smollm2:1.7b", label: "SmolLM2 1.7B", ramGb: 8, size: "1.8 GB", sizeGb: 1.8, supports_vision: false, note: "Efficient on-device chat" },
+    { id: "moondream:1.8b", label: "Moondream 1.8B", ramGb: 8, size: "1.7 GB", sizeGb: 1.7, supports_vision: true, note: "Lightweight vision model" },
+    { id: "qwen2.5-coder:3b", label: "Qwen 2.5 Coder 3B", ramGb: 8, size: "1.9 GB", sizeGb: 1.9, supports_vision: false, note: "Fast local coding" },
+    { id: "llama3.2:3b", label: "Llama 3.2 3B", ramGb: 8, size: "2.0 GB", sizeGb: 2.0, supports_vision: false, note: "Balanced 3B assistant" },
+    { id: "phi4-mini:3.8b", label: "Phi-4 Mini 3.8B", ramGb: 8, size: "2.5 GB", sizeGb: 2.5, supports_vision: false, note: "Microsoft 3.8B reasoning & math" },
+    { id: "qwen2.5vl:3b", label: "Qwen 2.5 VL 3B", ramGb: 8, size: "3.2 GB", sizeGb: 3.2, supports_vision: true, note: "Compact vision + OCR" },
+    { id: "gemma3:4b-it-qat", label: "Gemma 3 4B", ramGb: 8, size: "4.0 GB", sizeGb: 4.0, supports_vision: true, note: "Vision + text (tight on 8 GB)" },
+
+    // 16 GB RAM tier
+    { id: "mistral:7b", label: "Mistral 7B", ramGb: 16, size: "4.1 GB", sizeGb: 4.1, supports_vision: false, note: "Classic 7B general" },
+    { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", ramGb: 16, size: "4.7 GB", sizeGb: 4.7, supports_vision: false, note: "Strong coding model" },
+    { id: "llama3.1:8b", label: "Llama 3.1 8B", ramGb: 16, size: "4.9 GB", sizeGb: 4.9, supports_vision: false, note: "Meta 8B general" },
+    { id: "deepseek-r1:8b", label: "DeepSeek-R1 8B", ramGb: 16, size: "4.9 GB", sizeGb: 4.9, supports_vision: false, note: "Deep reasoning" },
+    { id: "qwen3:8b", label: "Qwen 3 8B", ramGb: 16, size: "5.2 GB", sizeGb: 5.2, supports_vision: false, note: "All-rounder for 16 GB" },
+    { id: "gemma2:9b", label: "Gemma 2 9B", ramGb: 16, size: "5.4 GB", sizeGb: 5.4, supports_vision: false, note: "Writing & analysis" },
+    { id: "qwen2.5vl:7b", label: "Qwen 2.5 VL 7B", ramGb: 16, size: "6.0 GB", sizeGb: 6.0, supports_vision: true, note: "High-accuracy vision + documents" },
+    { id: "llama3.2-vision:11b", label: "Llama 3.2 Vision 11B", ramGb: 16, size: "7.9 GB", sizeGb: 7.9, supports_vision: true, note: "Multimodal image reasoning" },
+
+    // 32 GB+ RAM tier
+    { id: "gemma3:12b", label: "Gemma 3 12B", ramGb: 32, size: "8.1 GB", sizeGb: 8.1, supports_vision: true, note: "Multimodal 12B" },
+    { id: "phi4:14b", label: "Phi-4 14B", ramGb: 32, size: "9.1 GB", sizeGb: 9.1, supports_vision: false, note: "Strong STEM & coding" },
+    { id: "deepseek-r1:14b", label: "DeepSeek-R1 14B", ramGb: 32, size: "9.0 GB", sizeGb: 9.0, supports_vision: false, note: "Advanced reasoning" },
+    { id: "qwen3:14b", label: "Qwen 3 14B", ramGb: 32, size: "9.3 GB", sizeGb: 9.3, supports_vision: false, note: "Heavy reasoning & coding" },
+    { id: "codestral:22b", label: "Codestral 22B", ramGb: 32, size: "13 GB", sizeGb: 13.0, supports_vision: false, note: "Mistral 22B code specialist" },
+    { id: "gemma3:27b", label: "Gemma 3 27B", ramGb: 32, size: "17 GB", sizeGb: 17.0, supports_vision: true, note: "Flagship vision + text" },
+    { id: "qwen2.5-coder:32b", label: "Qwen 2.5 Coder 32B", ramGb: 32, size: "20 GB", sizeGb: 20.0, supports_vision: false, note: "Workstation coding model" },
+    { id: "deepseek-r1:32b", label: "DeepSeek-R1 32B", ramGb: 32, size: "20 GB", sizeGb: 20.0, supports_vision: false, note: "Flagship reasoning" },
+    { id: "qwen3:32b", label: "Qwen 3 32B", ramGb: 32, size: "20 GB", sizeGb: 20.0, supports_vision: false, note: "Maximum local reasoning" },
   ];
 
   let state = loadState();
@@ -25,6 +43,11 @@
   let connection = "checking";
   let installedMap = {};
   let activeRamFilter = "all";
+  let systemSpec = {
+    ramGb: navigator.deviceMemory || null,
+    ramExact: false,
+    threads: navigator.hardwareConcurrency || null,
+  };
   const downloadState = new Map();
   let toastTimer = null;
 
@@ -35,9 +58,13 @@
     statusDot: document.getElementById("statusDot"),
     statusText: document.getElementById("statusText"),
     freeRamBtn: document.getElementById("freeRamBtn"),
+    systemCheckText: document.getElementById("systemCheckText"),
     ramTabs: document.getElementById("ramTabs"),
     phoneTip: document.getElementById("phoneTip"),
-    modelsCatalog: document.getElementById("modelsCatalog"),
+    installedSection: document.getElementById("installedSection"),
+    installedCount: document.getElementById("installedCount"),
+    installedList: document.getElementById("installedList"),
+    availableList: document.getElementById("availableList"),
     toast: document.getElementById("toast"),
   };
 
@@ -80,6 +107,50 @@
     if (!bytes) return "—";
     if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
     return `${Math.round(bytes / 1e6)} MB`;
+  }
+
+  function inferRamTierFromBytes(bytes) {
+    if (!bytes) return 8;
+    const gb = bytes / 1e9;
+    if (gb >= 8.0) return 32;
+    if (gb >= 4.05) return 16;
+    return 8;
+  }
+
+  function getCompatibility(item) {
+    const ram = systemSpec.ramGb;
+    if (!ram) return null;
+    if (!systemSpec.ramExact && ram >= 8 && item.ramGb <= 8) {
+      return { cls: "ok", label: "Can run" };
+    }
+    if (!systemSpec.ramExact && ram >= 8 && item.ramGb > 8) {
+      return { cls: "warn", label: `Needs ${item.ramGb} GB+` };
+    }
+    if (ram >= item.ramGb) {
+      if (ram === 8 && item.sizeGb >= 3.5) {
+        return { cls: "tight", label: "Tight fit" };
+      }
+      return { cls: "ok", label: "Runs smoothly" };
+    }
+    return { cls: "warn", label: `Needs ${item.ramGb} GB+` };
+  }
+
+  function renderSystemCheck() {
+    const parts = [];
+    if (systemSpec.ramGb) {
+      parts.push(systemSpec.ramExact ? `${systemSpec.ramGb} GB RAM` : `${systemSpec.ramGb} GB+ RAM (browser)`);
+    }
+    if (systemSpec.threads) {
+      parts.push(`${systemSpec.threads} CPU threads`);
+    }
+    if (!parts.length) {
+      els.systemCheckText.textContent = "System check: Connect Avacadooh locally to inspect exact RAM & CPU threads.";
+      return;
+    }
+    const maxTier = systemSpec.ramGb >= 32 ? "All models (up to 32 GB+)"
+      : systemSpec.ramGb >= 16 ? "8 GB & 16 GB models"
+      : "8 GB lightweight models";
+    els.systemCheckText.textContent = `System check: ${parts.join(" · ")} — ${maxTier} recommended.`;
   }
 
   async function fetchWithTimeout(url, options = {}, timeoutMs = 1800) {
@@ -188,6 +259,13 @@
       const resolved = await resolveBackend();
       detectedBackend = { base: resolved.base, mode: resolved.mode };
       connection = resolved.data.ollama_reachable ? "online" : "offline";
+      if (resolved.data.system_ram_gb) {
+        systemSpec.ramGb = resolved.data.system_ram_gb;
+        systemSpec.ramExact = true;
+      }
+      if (resolved.data.cpu_threads) {
+        systemSpec.threads = resolved.data.cpu_threads;
+      }
       installedMap = {};
       for (const m of resolved.data.models || []) {
         installedMap[m.id] = m;
@@ -197,6 +275,7 @@
       installedMap = {};
     }
     renderConnection();
+    renderSystemCheck();
     updatePhoneTip();
     renderCatalog();
   }
@@ -306,39 +385,52 @@
   }
 
   function renderCatalog() {
-    els.modelsCatalog.innerHTML = "";
-    const allItems = [...CATALOG];
+    // 1. Installed section (completely separate from downloadable models)
+    const installedList = Object.values(installedMap)
+      .sort((a, b) => (a.size_bytes || 0) - (b.size_bytes || 0));
 
-    for (const m of Object.values(installedMap)) {
-      if (!CATALOG.some((c) => c.id === m.id)) {
-        allItems.unshift({
-          id: m.id,
-          label: m.label || m.id,
-          ramGb: m.size_bytes > 8e9 ? 32 : m.size_bytes > 4e9 ? 16 : 8,
-          size: m.size || "—",
-          supports_vision: m.supports_vision,
-          note: m.parameter_size ? `${m.parameter_size} local model` : "Local model",
-        });
-      }
+    els.installedSection.classList.toggle("hidden", installedList.length === 0);
+    els.installedCount.textContent = String(installedList.length);
+    els.installedList.innerHTML = "";
+    for (const m of installedList) {
+      const preset = CATALOG.find((c) => c.id === m.id);
+      els.installedList.appendChild(createModelCard({
+        id: m.id,
+        label: preset?.label || m.label || m.id,
+        ramGb: preset?.ramGb || inferRamTierFromBytes(m.size_bytes),
+        size: m.size || preset?.size || "—",
+        sizeGb: (m.size_bytes || 0) / 1e9,
+        supports_vision: m.supports_vision || preset?.supports_vision,
+        note: preset?.note || (m.parameter_size ? `${m.parameter_size} local model` : "Installed locally"),
+      }));
     }
 
+    // 2. Available to download (exclude already installed)
+    const available = CATALOG.filter((item) => !installedMap[item.id]);
     const filtered = activeRamFilter === "all"
-      ? allItems
-      : allItems.filter((item) => item.ramGb === Number(activeRamFilter));
+      ? available
+      : available.filter((item) => item.ramGb === Number(activeRamFilter));
 
-    const list = document.createElement("div");
-    list.className = "models-grid";
-    for (const item of filtered) {
-      list.appendChild(createModelCard(item));
+    els.availableList.innerHTML = "";
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "model-card";
+      empty.innerHTML = '<div class="model-card-info"><small>All models in this tier are already installed.</small></div>';
+      els.availableList.appendChild(empty);
+      return;
     }
-    els.modelsCatalog.appendChild(list);
+
+    for (const item of filtered) {
+      els.availableList.appendChild(createModelCard(item));
+    }
   }
 
   function createModelCard(item) {
     const installed = installedMap[item.id];
     const progress = downloadState.get(item.id);
+    const compat = getCompatibility(item);
     const card = document.createElement("article");
-    card.className = "model-card";
+    card.className = installed ? "model-card is-installed" : "model-card";
 
     const info = document.createElement("div");
     info.className = "model-card-info";
@@ -349,11 +441,23 @@
     title.textContent = item.label;
     head.appendChild(title);
 
-    if (installed?.loaded || installed || item.supports_vision) {
+    if (installed?.loaded) {
       const badge = document.createElement("span");
-      badge.className = installed?.loaded ? "model-badge loaded" : "model-badge";
-      badge.textContent = installed?.loaded ? "In memory" : installed ? "Installed" : "Vision";
+      badge.className = "model-badge loaded";
+      badge.textContent = "In memory";
       head.appendChild(badge);
+    } else if (item.supports_vision) {
+      const badge = document.createElement("span");
+      badge.className = "model-badge";
+      badge.textContent = "Vision";
+      head.appendChild(badge);
+    }
+
+    if (compat) {
+      const compatBadge = document.createElement("span");
+      compatBadge.className = `model-badge compat-${compat.cls}`;
+      compatBadge.textContent = compat.label;
+      head.appendChild(compatBadge);
     }
 
     const meta = document.createElement("small");
@@ -441,6 +545,7 @@
   });
 
   applyTheme();
+  renderSystemCheck();
   renderCatalog();
   refreshHealth();
 })();

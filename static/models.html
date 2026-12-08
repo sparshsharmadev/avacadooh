@@ -55,21 +55,38 @@
       <section class="models-hero-row">
         <div>
           <h1>Models</h1>
-          <p>Download any local model and load it straight into memory.</p>
+          <p>Installed models are separated from downloadable models, with automatic hardware compatibility checks.</p>
         </div>
         <button class="models-action-btn secondary hidden" id="freeRamBtn" type="button">Free RAM</button>
       </section>
 
-      <div class="models-tabs" id="ramTabs" role="tablist" aria-label="Filter by system RAM">
-        <button class="models-tab active" type="button" role="tab" aria-selected="true" data-ram="all">All</button>
-        <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="8">8 GB RAM</button>
-        <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="16">16 GB RAM</button>
-        <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="32">32 GB+ RAM</button>
+      <div class="models-system-bar" id="systemCheckBar">
+        <span class="models-system-dot"></span>
+        <span id="systemCheckText">Checking your system RAM &amp; CPU…</span>
       </div>
 
       <div class="models-phone-tip hidden" id="phoneTip"></div>
 
-      <div id="modelsCatalog"></div>
+      <section class="models-section hidden" id="installedSection" aria-label="Installed models">
+        <div class="models-section-head">
+          <h2>Installed on this machine</h2>
+          <span class="models-count" id="installedCount">0</span>
+        </div>
+        <div class="models-grid" id="installedList"></div>
+      </section>
+
+      <section class="models-section" aria-label="Available models to download">
+        <div class="models-section-head">
+          <h2>Available to download</h2>
+          <div class="models-tabs" id="ramTabs" role="tablist" aria-label="Filter by system RAM">
+            <button class="models-tab active" type="button" role="tab" aria-selected="true" data-ram="all">All</button>
+            <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="8">8 GB</button>
+            <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="16">16 GB</button>
+            <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="32">32 GB+</button>
+          </div>
+        </div>
+        <div class="models-grid" id="availableList"></div>
+      </section>
     </main>
 
     <div class="toast hidden" id="toast"></div>

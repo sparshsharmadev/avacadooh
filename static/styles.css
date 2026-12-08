@@ -2575,3 +2575,79 @@ body.models-body {
   gap: 6px;
   flex-shrink: 0;
 }
+
+.models-system-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font: 500 0.8rem var(--font-sans);
+  color: var(--ink-soft);
+}
+
+.models-system-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.models-section {
+  display: grid;
+  gap: 10px;
+}
+
+.models-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.models-section-head h2 {
+  margin: 0;
+  font: 600 0.8rem var(--font-mono);
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.models-count {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font: 600 0.72rem var(--font-mono);
+  color: var(--ink-soft);
+}
+
+.model-badge.compat-ok {
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #4ade80;
+}
+
+.model-badge.compat-tight {
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.model-badge.compat-warn {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+html[data-theme="beige"] .model-badge.compat-ok {
+  color: #15803d;
+}
+
+html[data-theme="beige"] .model-badge.compat-tight {
+  color: #b45309;
+}
+
+html[data-theme="beige"] .model-badge.compat-warn {
+  color: #b91c1c;
+}
