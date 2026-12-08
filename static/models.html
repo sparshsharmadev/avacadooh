@@ -27,9 +27,9 @@
 
     <header class="models-topbar">
       <div class="models-brand">
-        <a href="/" class="models-back-link">← Back to Chat</a>
+        <a href="/" class="models-back-link">← Back</a>
         <div class="brand-lockup">
-          <img class="brand-mark" src="/avacadooh-neuron.png" width="34" height="34" alt="" />
+          <img class="brand-mark" src="/avacadooh-neuron.png" width="32" height="32" alt="" />
           <span class="brand-name">Avacadooh</span>
         </div>
       </div>
@@ -52,33 +52,22 @@
     </header>
 
     <main class="models-content">
-      <section class="models-hero">
-        <h1>Local AI Models</h1>
-        <p>Sorted by system RAM requirement. Download any model directly to Ollama and load it into memory.</p>
-      </section>
-
-      <section class="models-connect-card" aria-label="Server connection and custom pull">
-        <div class="models-connect-row">
-          <label class="models-field">
-            <span>Server URL (optional for LAN / phone)</span>
-            <input type="url" id="serverUrlInput" placeholder="http://192.168.1.10:7860" autocomplete="off" />
-          </label>
-          <div class="models-connect-actions">
-            <button class="models-action-btn secondary" id="connectBtn" type="button">Connect</button>
-            <button class="models-action-btn secondary" id="freeRamBtn" type="button">Free RAM</button>
-          </div>
+      <section class="models-hero-row">
+        <div>
+          <h1>Models</h1>
+          <p>Download any local model and load it straight into memory.</p>
         </div>
-
-        <form class="models-pull-form" id="customPullForm">
-          <label class="models-field">
-            <span>Pull any Ollama model by tag</span>
-            <input type="text" id="customModelInput" placeholder="e.g. phi4:14b or qwen2.5:3b" autocomplete="off" />
-          </label>
-          <button class="models-action-btn" id="customPullBtn" type="submit">Download</button>
-        </form>
-
-        <div class="models-phone-tip hidden" id="phoneTip"></div>
+        <button class="models-action-btn secondary hidden" id="freeRamBtn" type="button">Free RAM</button>
       </section>
+
+      <div class="models-tabs" id="ramTabs" role="tablist" aria-label="Filter by system RAM">
+        <button class="models-tab active" type="button" role="tab" aria-selected="true" data-ram="all">All</button>
+        <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="8">8 GB RAM</button>
+        <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="16">16 GB RAM</button>
+        <button class="models-tab" type="button" role="tab" aria-selected="false" data-ram="32">32 GB+ RAM</button>
+      </div>
+
+      <div class="models-phone-tip hidden" id="phoneTip"></div>
 
       <div id="modelsCatalog"></div>
     </main>

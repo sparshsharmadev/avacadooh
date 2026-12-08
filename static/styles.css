@@ -2370,16 +2370,51 @@ body.models-body {
   }
 }
 
-.models-hero h1 {
+.models-hero-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.models-hero-row h1 {
   margin: 0;
-  font: 700 1.4rem var(--font-sans);
+  font: 700 1.45rem var(--font-sans);
   letter-spacing: -0.02em;
 }
 
-.models-hero p {
+.models-hero-row p {
   margin: 4px 0 0;
   color: var(--ink-soft);
   font: 0.85rem var(--font-sans);
+}
+
+.models-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.models-tab {
+  padding: 7px 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 600 0.78rem var(--font-sans);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.models-tab:hover {
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.models-tab.active {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
 }
 
 .models-connect-card {

@@ -2,28 +2,29 @@
   const STORAGE_KEY = "avacadooh.state.v7";
 
   const CATALOG = [
-    { id: "gemma3:1b-it-qat", label: "Gemma 3 1B", ramGb: 8, size: "1.0 GB", supports_vision: false, note: "Fastest everyday chat for 8 GB laptops" },
-    { id: "deepseek-r1:1.5b", label: "DeepSeek-R1 1.5B", ramGb: 8, size: "1.1 GB", supports_vision: false, note: "Lightweight step-by-step reasoning" },
-    { id: "qwen3:1.7b", label: "Qwen 3 1.7B", ramGb: 8, size: "1.4 GB", supports_vision: false, note: "Compact general + reasoning model" },
-    { id: "qwen2.5-coder:3b", label: "Qwen 2.5 Coder 3B", ramGb: 8, size: "1.9 GB", supports_vision: false, note: "Fast local code completion & debugging" },
-    { id: "llama3.2:3b", label: "Llama 3.2 3B", ramGb: 8, size: "2.0 GB", supports_vision: false, note: "Balanced 3B general assistant" },
-    { id: "gemma3:4b-it-qat", label: "Gemma 3 4B", ramGb: 8, size: "4.0 GB", supports_vision: true, note: "Vision + text (close heavy apps on 8 GB)" },
-    { id: "mistral:7b", label: "Mistral 7B", ramGb: 16, size: "4.1 GB", supports_vision: false, note: "Classic 7B general model" },
-    { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", ramGb: 16, size: "4.7 GB", supports_vision: false, note: "Strong coding model for 16 GB laptops" },
-    { id: "llama3.1:8b", label: "Llama 3.1 8B", ramGb: 16, size: "4.9 GB", supports_vision: false, note: "Meta 8B general purpose" },
-    { id: "deepseek-r1:8b", label: "DeepSeek-R1 8B", ramGb: 16, size: "4.9 GB", supports_vision: false, note: "Deep reasoning for 16 GB RAM" },
-    { id: "qwen3:8b", label: "Qwen 3 8B", ramGb: 16, size: "5.2 GB", supports_vision: false, note: "Best all-rounder for 16 GB RAM" },
-    { id: "gemma2:9b", label: "Gemma 2 9B", ramGb: 16, size: "5.4 GB", supports_vision: false, note: "High quality writing & analysis" },
-    { id: "gemma3:12b", label: "Gemma 3 12B", ramGb: 32, size: "8.1 GB", supports_vision: true, note: "Multimodal 12B for 32 GB+ workstations" },
+    { id: "gemma3:1b-it-qat", label: "Gemma 3 1B", ramGb: 8, size: "1.0 GB", supports_vision: false, note: "Fastest everyday chat" },
+    { id: "deepseek-r1:1.5b", label: "DeepSeek-R1 1.5B", ramGb: 8, size: "1.1 GB", supports_vision: false, note: "Lightweight reasoning" },
+    { id: "qwen3:1.7b", label: "Qwen 3 1.7B", ramGb: 8, size: "1.4 GB", supports_vision: false, note: "Compact general + reasoning" },
+    { id: "qwen2.5-coder:3b", label: "Qwen 2.5 Coder 3B", ramGb: 8, size: "1.9 GB", supports_vision: false, note: "Fast local coding" },
+    { id: "llama3.2:3b", label: "Llama 3.2 3B", ramGb: 8, size: "2.0 GB", supports_vision: false, note: "Balanced 3B assistant" },
+    { id: "gemma3:4b-it-qat", label: "Gemma 3 4B", ramGb: 8, size: "4.0 GB", supports_vision: true, note: "Vision + text" },
+    { id: "mistral:7b", label: "Mistral 7B", ramGb: 16, size: "4.1 GB", supports_vision: false, note: "Classic 7B general" },
+    { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", ramGb: 16, size: "4.7 GB", supports_vision: false, note: "Strong coding model" },
+    { id: "llama3.1:8b", label: "Llama 3.1 8B", ramGb: 16, size: "4.9 GB", supports_vision: false, note: "Meta 8B general" },
+    { id: "deepseek-r1:8b", label: "DeepSeek-R1 8B", ramGb: 16, size: "4.9 GB", supports_vision: false, note: "Deep reasoning" },
+    { id: "qwen3:8b", label: "Qwen 3 8B", ramGb: 16, size: "5.2 GB", supports_vision: false, note: "All-rounder for 16 GB" },
+    { id: "gemma2:9b", label: "Gemma 2 9B", ramGb: 16, size: "5.4 GB", supports_vision: false, note: "Writing & analysis" },
+    { id: "gemma3:12b", label: "Gemma 3 12B", ramGb: 32, size: "8.1 GB", supports_vision: true, note: "Multimodal 12B" },
     { id: "qwen3:14b", label: "Qwen 3 14B", ramGb: 32, size: "9.3 GB", supports_vision: false, note: "Heavy reasoning & coding" },
-    { id: "gemma3:27b", label: "Gemma 3 27B", ramGb: 32, size: "17 GB", supports_vision: true, note: "Flagship local vision + text" },
-    { id: "qwen3:32b", label: "Qwen 3 32B", ramGb: 32, size: "20 GB", supports_vision: false, note: "Maximum local reasoning capability" },
+    { id: "gemma3:27b", label: "Gemma 3 27B", ramGb: 32, size: "17 GB", supports_vision: true, note: "Flagship vision + text" },
+    { id: "qwen3:32b", label: "Qwen 3 32B", ramGb: 32, size: "20 GB", supports_vision: false, note: "Maximum local reasoning" },
   ];
 
   let state = loadState();
   let detectedBackend = { base: "", mode: "avacadooh" };
   let connection = "checking";
   let installedMap = {};
+  let activeRamFilter = "all";
   const downloadState = new Map();
   let toastTimer = null;
 
@@ -33,12 +34,8 @@
     themeIconMoon: document.getElementById("themeIconMoon"),
     statusDot: document.getElementById("statusDot"),
     statusText: document.getElementById("statusText"),
-    serverUrlInput: document.getElementById("serverUrlInput"),
-    connectBtn: document.getElementById("connectBtn"),
     freeRamBtn: document.getElementById("freeRamBtn"),
-    customPullForm: document.getElementById("customPullForm"),
-    customModelInput: document.getElementById("customModelInput"),
-    customPullBtn: document.getElementById("customPullBtn"),
+    ramTabs: document.getElementById("ramTabs"),
     phoneTip: document.getElementById("phoneTip"),
     modelsCatalog: document.getElementById("modelsCatalog"),
     toast: document.getElementById("toast"),
@@ -164,24 +161,20 @@
   }
 
   function updatePhoneTip() {
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    const isHttps = window.location.protocol === "https:";
-    const custom = (state.serverUrl || "").trim();
-
-    if (connection === "online") {
+    if (connection === "online" || connection === "checking") {
       els.phoneTip.classList.add("hidden");
       return;
     }
 
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const isHttps = window.location.protocol === "https:";
     let msg = "";
     if (isMobile && isHttps) {
-      msg = "On iPhone/Android Safari, HTTPS pages cannot connect to an HTTP LAN IP (http://192.168.x.x). Start Avacadooh on your laptop with HOST=0.0.0.0 PORT=7860 and open http://<YOUR-PC-IP>:7860/models.html directly on your phone.";
-    } else if (isMobile || custom) {
-      msg = "Could not reach your PC server. Run HOST=0.0.0.0 PORT=7860 ./avacadooh on your laptop and enter http://<YOUR-PC-IP>:7860 above.";
+      msg = "On phone Safari/Chrome, open http://<YOUR-PC-IP>:7860/models directly over Wi-Fi (start Avacadooh on your laptop with HOST=0.0.0.0 PORT=7860) so HTTPS doesn't block local LAN requests.";
     } else if (isHttps) {
-      msg = "No local server detected. Run the Avacadooh app (port 7860) or start Ollama with OLLAMA_ORIGINS=" + window.location.origin + " ollama serve (and allow Localhost access if using Brave).";
+      msg = `No local server detected. Run the Avacadooh app or start Ollama with: OLLAMA_ORIGINS=${window.location.origin} ollama serve`;
     } else {
-      msg = "Ollama is not reachable. Start Ollama (ollama serve) and click Connect.";
+      msg = "Ollama is offline. Start Ollama (ollama serve) to download and run models.";
     }
 
     els.phoneTip.textContent = msg;
@@ -212,8 +205,8 @@
     const online = connection === "online";
     els.statusDot.className = online ? "status-dot ok" : "status-dot err";
     els.statusText.textContent = online ? "Connected" : connection === "checking" ? "Checking…" : "Disconnected";
-    els.freeRamBtn.disabled = !online;
-    els.customPullBtn.disabled = !online;
+    const hasLoaded = Object.values(installedMap).some((m) => m.loaded);
+    els.freeRamBtn.classList.toggle("hidden", !online || !hasLoaded);
   }
 
   async function loadModelIntoRam(modelId) {
@@ -233,7 +226,7 @@
         });
       }
       await refreshHealth();
-      showToast(`${modelId} loaded in memory`);
+      showToast(`${modelId} ready in memory`);
     } catch {
       showToast("Failed to load model");
     }
@@ -244,7 +237,7 @@
     if (!trimmed || downloadState.has(trimmed)) return;
     if (connection !== "online") {
       updatePhoneTip();
-      showToast("Connect to Ollama / PC server first");
+      showToast("Connect to Ollama first");
       return;
     }
 
@@ -314,49 +307,31 @@
 
   function renderCatalog() {
     els.modelsCatalog.innerHTML = "";
-    const tiers = [
-      { ramGb: 8, title: "8 GB RAM · Fast & Lightweight" },
-      { ramGb: 16, title: "16 GB RAM · Balanced & Coding" },
-      { ramGb: 32, title: "32 GB+ RAM · Flagship Local" },
-    ];
+    const allItems = [...CATALOG];
 
-    const customInstalled = Object.values(installedMap).filter(
-      (m) => !CATALOG.some((c) => c.id === m.id)
-    );
-
-    if (customInstalled.length) {
-      const sec = document.createElement("section");
-      sec.className = "models-tier";
-      const h = document.createElement("h2");
-      h.textContent = "Other Installed Models";
-      const grid = document.createElement("div");
-      grid.className = "models-grid";
-      for (const m of customInstalled) {
-        grid.appendChild(createModelCard({
+    for (const m of Object.values(installedMap)) {
+      if (!CATALOG.some((c) => c.id === m.id)) {
+        allItems.unshift({
           id: m.id,
           label: m.label || m.id,
+          ramGb: m.size_bytes > 8e9 ? 32 : m.size_bytes > 4e9 ? 16 : 8,
           size: m.size || "—",
           supports_vision: m.supports_vision,
-          note: m.parameter_size ? `${m.parameter_size} installed locally` : "Installed locally",
-        }));
+          note: m.parameter_size ? `${m.parameter_size} local model` : "Local model",
+        });
       }
-      sec.append(h, grid);
-      els.modelsCatalog.appendChild(sec);
     }
 
-    for (const tier of tiers) {
-      const sec = document.createElement("section");
-      sec.className = "models-tier";
-      const h = document.createElement("h2");
-      h.textContent = tier.title;
-      const grid = document.createElement("div");
-      grid.className = "models-grid";
-      for (const item of CATALOG.filter((m) => m.ramGb === tier.ramGb)) {
-        grid.appendChild(createModelCard(item));
-      }
-      sec.append(h, grid);
-      els.modelsCatalog.appendChild(sec);
+    const filtered = activeRamFilter === "all"
+      ? allItems
+      : allItems.filter((item) => item.ramGb === Number(activeRamFilter));
+
+    const list = document.createElement("div");
+    list.className = "models-grid";
+    for (const item of filtered) {
+      list.appendChild(createModelCard(item));
     }
+    els.modelsCatalog.appendChild(list);
   }
 
   function createModelCard(item) {
@@ -383,7 +358,7 @@
 
     const meta = document.createElement("small");
     meta.textContent = [
-      item.id,
+      `${item.ramGb} GB+`,
       installed?.size || item.size,
       item.note || null,
     ].filter(Boolean).join(" · ");
@@ -422,16 +397,22 @@
     return card;
   }
 
+  els.ramTabs.addEventListener("click", (e) => {
+    const tab = e.target.closest(".models-tab");
+    if (!tab) return;
+    activeRamFilter = tab.dataset.ram || "all";
+    for (const btn of els.ramTabs.querySelectorAll(".models-tab")) {
+      const active = btn === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    renderCatalog();
+  });
+
   els.themeToggleBtn.addEventListener("click", () => {
     state.theme = state.theme === "beige" ? "black" : "beige";
     saveState();
     applyTheme();
-  });
-
-  els.connectBtn.addEventListener("click", () => {
-    state.serverUrl = els.serverUrlInput.value.trim();
-    saveState();
-    refreshHealth();
   });
 
   els.freeRamBtn.addEventListener("click", async () => {
@@ -459,14 +440,6 @@
     }
   });
 
-  els.customPullForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const id = els.customModelInput.value.trim();
-    if (!id) return;
-    downloadAndLoadModel(id);
-  });
-
-  els.serverUrlInput.value = state.serverUrl || "";
   applyTheme();
   renderCatalog();
   refreshHealth();
