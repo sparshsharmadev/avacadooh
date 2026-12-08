@@ -228,6 +228,18 @@
         return c.kind === "avacadooh" ? await probeAvacadooh(c.base) : await probeOllama(c.base);
       } catch {}
     }
+    if (window.AvacadoohBrowserAI && await window.AvacadoohBrowserAI.isSupported()) {
+      const cached = await window.AvacadoohBrowserAI.listCachedModels();
+      return {
+        base: "browser",
+        mode: "browser",
+        data: {
+          ollama_reachable: true,
+          loaded_models: [],
+          models: cached,
+        },
+      };
+    }
     throw new Error("No backend");
   }
 
@@ -283,7 +295,9 @@
   function renderConnection() {
     const online = connection === "online";
     els.statusDot.className = online ? "status-dot ok" : "status-dot err";
-    els.statusText.textContent = online ? "Connected" : connection === "checking" ? "Checking…" : "Disconnected";
+    els.statusText.textContent = online
+      ? (detectedBackend.mode === "browser" ? "Browser AI" : "Connected")
+      : connection === "checking" ? "Checking…" : "Disconnected";
     const hasLoaded = Object.values(installedMap).some((m) => m.loaded);
     els.freeRamBtn.classList.toggle("hidden", !online || !hasLoaded);
   }
@@ -291,7 +305,9 @@
   async function loadModelIntoRam(modelId) {
     if (connection !== "online") return;
     try {
-      if (detectedBackend.mode === "ollama") {
+      if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+        await window.AvacadoohBrowserAI.loadModel(modelId);
+      } else if (detectedBackend.mode === "ollama") {
         await fetch(`${getApiBase()}/api/generate`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -323,6 +339,18 @@
     downloadState.set(trimmed, "Starting…");
     renderCatalog();
     try {
+      if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+        await window.AvacadoohBrowserAI.loadModel(trimmed, (label) => {
+          downloadState.set(trimmed, label);
+          renderCatalog();
+        });
+        const active = (state.chats || []).find((c) => c.id === state.activeChatId);
+        if (active) active.model = trimmed;
+        saveState();
+        showToast(`${trimmed} cached & ready in browser`);
+        return;
+      }
+
       const payload = detectedBackend.mode === "ollama"
         ? { name: trimmed, stream: true }
         : { name: trimmed };
@@ -384,7 +412,15 @@
     window.location.href = "/";
   }
 
+  function activeCatalogList() {
+    if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+      return window.AvacadoohBrowserAI.MODELS;
+    }
+    return CATALOG;
+  }
+
   function renderCatalog() {
+    const sourceCatalog = activeCatalogList();
     // 1. Installed section (completely separate from downloadable models)
     const installedList = Object.values(installedMap)
       .sort((a, b) => (a.size_bytes || 0) - (b.size_bytes || 0));
@@ -393,7 +429,7 @@
     els.installedCount.textContent = String(installedList.length);
     els.installedList.innerHTML = "";
     for (const m of installedList) {
-      const preset = CATALOG.find((c) => c.id === m.id);
+      const preset = sourceCatalog.find((c) => c.id === m.id);
       els.installedList.appendChild(createModelCard({
         id: m.id,
         label: preset?.label || m.label || m.id,
@@ -406,10 +442,12 @@
     }
 
     // 2. Available to download (exclude already installed)
-    const available = CATALOG.filter((item) => !installedMap[item.id]);
+    const available = sourceCatalog.filter((item) => !installedMap[item.id]);
     const filtered = activeRamFilter === "all"
       ? available
-      : available.filter((item) => item.ramGb === Number(activeRamFilter));
+      : activeRamFilter === "8"
+        ? available.filter((item) => item.ramGb <= 8)
+        : available.filter((item) => item.ramGb === Number(activeRamFilter));
 
     els.availableList.innerHTML = "";
     if (!filtered.length) {

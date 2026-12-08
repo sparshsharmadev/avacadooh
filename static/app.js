@@ -1054,7 +1054,12 @@
     modelActivity = { modelId, phase: "Loading…" };
     renderModelStatus();
     try {
-      if (detectedBackend.mode === "ollama") {
+      if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+        await window.AvacadoohBrowserAI.loadModel(modelId, (text) => {
+          modelActivity = { modelId, phase: text };
+          renderModelStatus();
+        });
+      } else if (detectedBackend.mode === "ollama") {
         await unloadOtherModel(modelId);
         await fetch(`${getApiBase()}/api/generate`, {
           method: "POST",
@@ -1086,6 +1091,21 @@
     renderEmptyDownloadPanel();
 
     try {
+      if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+        await window.AvacadoohBrowserAI.loadModel(modelId, (label) => {
+          downloadState.set(modelId, label);
+          renderModelOptions();
+          renderEmptyDownloadPanel();
+        });
+        await checkHealth();
+        const chat = getActiveChat();
+        chat.model = modelId;
+        saveState();
+        showToast(`${modelCatalog[modelId]?.label || modelId} ready in browser`);
+        setModelPicker(false, true);
+        return;
+      }
+
       const payload = detectedBackend.mode === "ollama"
         ? { name: modelId, stream: true }
         : { name: modelId };
@@ -1169,8 +1189,11 @@
     els.emptyDownloadPanel.classList.toggle("hidden", !shouldShow);
     if (!shouldShow) return;
 
+    const catalogSource = (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI)
+      ? window.AvacadoohBrowserAI.MODELS
+      : DOWNLOADABLE_MODELS;
     els.emptyDownloadList.innerHTML = "";
-    for (const model of DOWNLOADABLE_MODELS) {
+    for (const model of catalogSource) {
       const card = document.createElement("div");
       card.className = "empty-download-card";
       const left = document.createElement("div");
@@ -1307,7 +1330,22 @@
         // Try next candidate
       }
     }
-    throw new Error("No local backend found");
+
+    if (window.AvacadoohBrowserAI && await window.AvacadoohBrowserAI.isSupported()) {
+      const cached = await window.AvacadoohBrowserAI.listCachedModels();
+      const loadedId = window.AvacadoohBrowserAI.getLoadedModelId();
+      return {
+        base: "browser",
+        mode: "browser",
+        data: {
+          ollama_reachable: true,
+          models: cached,
+          loaded_models: loadedId ? [loadedId] : [],
+        },
+      };
+    }
+
+    throw new Error("No local backend or WebGPU found");
   }
 
   async function refreshHealth() {
@@ -1338,8 +1376,8 @@
     els.statusDot.className = online ? "status-dot ok" : "status-dot err";
     const status = online
       ? (loadedNames.length
-        ? loadedNames.map((name) => name === DEFAULT_MODEL ? "1B" : name === MODEL_4B ? "4B" : name).join(", ") + " loaded"
-        : "Ready")
+        ? loadedNames.map((name) => modelLabel(name)).join(", ") + " loaded"
+        : (detectedBackend.mode === "browser" ? "Browser AI" : "Ready"))
       : connection === "offline" ? "Offline" : "Disconnected";
     if (els.statusText.textContent !== status) els.statusText.textContent = status;
     els.freeRamBtn.classList.toggle("hidden", !loadedNames.length);
@@ -1359,7 +1397,9 @@
   async function unloadAllModels() {
     if (activeController) return;
     try {
-      if (detectedBackend.mode === "ollama") {
+      if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+        await window.AvacadoohBrowserAI.unload();
+      } else if (detectedBackend.mode === "ollama") {
         const loaded = Object.values(modelCatalog).filter((m) => m.loaded);
         for (const m of loaded) {
           await unloadModelById(m.id);
@@ -1488,64 +1528,84 @@
     };
 
     try {
-      if (detectedBackend.mode === "ollama") {
-        await unloadOtherModel(modelId);
-      }
-      const payload = {
-        model: modelId,
-        messages: apiMessages,
-        options: {
-          num_ctx: state.numCtx || 2048,
-          num_thread: 4,
-        },
-      };
-      if (detectedBackend.mode === "ollama") {
-        payload.stream = true;
-        payload.keep_alive = "5m";
-      }
-      const res = await fetch(`${getApiBase()}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: activeController.signal,
-      });
-
-      if (!res.ok || !res.body) {
-        const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-        throw new Error(errData.error || `Request failed (${res.status})`);
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
       let lastChunk = null;
-      const consumeLine = (line) => {
-        if (!line.trim()) return;
-        const parsed = JSON.parse(line);
-        if (parsed.error) throw new Error(parsed.error);
-        lastChunk = parsed;
-        if (parsed.message?.content) {
-          assistantMsg.content += parsed.message.content;
-          if (modelActivity.phase !== "Generating…") {
-            modelActivity.phase = "Generating…";
-            els.perfStats.textContent = "Generating…";
+      if (detectedBackend.mode === "browser" && window.AvacadoohBrowserAI) {
+        lastChunk = await window.AvacadoohBrowserAI.streamChat(modelId, apiMessages, {
+          signal: activeController.signal,
+          onLoadProgress: (text) => {
+            modelActivity.phase = text;
+            els.perfStats.textContent = text;
             renderModelStatus();
-          }
-          scheduleRender();
+          },
+          onToken: (delta) => {
+            assistantMsg.content += delta;
+            if (modelActivity.phase !== "Generating…") {
+              modelActivity.phase = "Generating…";
+              els.perfStats.textContent = "Generating…";
+              renderModelStatus();
+            }
+            scheduleRender();
+          },
+        });
+      } else {
+        if (detectedBackend.mode === "ollama") {
+          await unloadOtherModel(modelId);
         }
-      };
+        const payload = {
+          model: modelId,
+          messages: apiMessages,
+          options: {
+            num_ctx: state.numCtx || 2048,
+            num_thread: 4,
+          },
+        };
+        if (detectedBackend.mode === "ollama") {
+          payload.stream = true;
+          payload.keep_alive = "5m";
+        }
+        const res = await fetch(`${getApiBase()}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: activeController.signal,
+        });
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        if (!res.ok || !res.body) {
+          const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          throw new Error(errData.error || `Request failed (${res.status})`);
+        }
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        const consumeLine = (line) => {
+          if (!line.trim()) return;
+          const parsed = JSON.parse(line);
+          if (parsed.error) throw new Error(parsed.error);
+          lastChunk = parsed;
+          if (parsed.message?.content) {
+            assistantMsg.content += parsed.message.content;
+            if (modelActivity.phase !== "Generating…") {
+              modelActivity.phase = "Generating…";
+              els.perfStats.textContent = "Generating…";
+              renderModelStatus();
+            }
+            scheduleRender();
+          }
+        };
 
-        lines.forEach(consumeLine);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          lines.forEach(consumeLine);
+        }
+        consumeLine(buffer + decoder.decode());
       }
-      consumeLine(buffer + decoder.decode());
 
       if (lastChunk && lastChunk.eval_count && lastChunk.eval_duration) {
         const tokPerSec = lastChunk.eval_count / (lastChunk.eval_duration / 1e9);

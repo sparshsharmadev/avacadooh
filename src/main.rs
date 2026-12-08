@@ -25,6 +25,7 @@ const DEFAULT_NUM_CTX: u64 = 2048;
 const INDEX_HTML: &[u8] = include_bytes!("../static/index.html");
 const MODELS_HTML: &[u8] = include_bytes!("../static/models.html");
 const MODELS_JS: &[u8] = include_bytes!("../static/models.js");
+const BROWSER_AI_JS: &[u8] = include_bytes!("../static/browser-ai.js");
 const STYLES_CSS: &[u8] = include_bytes!("../static/styles.css");
 const APP_JS: &[u8] = include_bytes!("../static/app.js");
 const BRAND_MARK: &[u8] = include_bytes!("../static/avacadooh-neuron.png");
@@ -234,6 +235,10 @@ async fn serve_models_html() -> Response {
 
 async fn serve_models_js() -> Response {
     asset_response(MODELS_JS, "application/javascript; charset=utf-8")
+}
+
+async fn serve_browser_ai_js() -> Response {
+    asset_response(BROWSER_AI_JS, "application/javascript; charset=utf-8")
 }
 
 async fn serve_styles() -> Response {
@@ -622,6 +627,7 @@ fn build_router(state: AppState) -> Router {
         .route("/models", get(serve_models_html))
         .route("/models.html", get(serve_models_html))
         .route("/models.js", get(serve_models_js))
+        .route("/browser-ai.js", get(serve_browser_ai_js))
         .route("/styles.css", get(serve_styles))
         .route("/app.js", get(serve_app_js))
         .route("/avacadooh-neuron.png", get(serve_brand_mark))
