@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="black">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <title>Avacadooh</title>
+  <link rel="icon" type="image/vnd.microsoft.icon" href="/favicon.ico?v=2" sizes="16x16 32x32 48x48" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=2" sizes="64x64" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="shell" id="appShell">
+    <div class="scrim" id="sidebarBackdrop"></div>
+
+    <!-- Curved Collapsible Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Chat history">
+      <div class="sidebar-top">
+        <div class="brand-lockup">
+          <img class="brand-mark" src="/avacadooh-neuron.png" width="46" height="46" alt="" />
+          <span class="brand-name">Avacadooh</span>
+        </div>
+        <button class="icon-btn" id="collapseSidebarBtn" type="button" title="Close sidebar" aria-label="Close sidebar">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="5"/>
+            <line x1="9" y1="3" x2="9" y2="21"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-controls">
+        <button class="new-chat-btn" id="newChatBtn" type="button">
+          <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14m-7-7v14"/>
+          </svg>
+          <span>New chat</span>
+          <kbd id="newChatShortcut" aria-hidden="true">Ctrl K</kbd>
+        </button>
+
+        <label class="history-search-wrap">
+          <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="5.5"/>
+            <path d="m15 15 4 4"/>
+          </svg>
+          <input class="history-search" id="historySearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" />
+        </label>
+      </div>
+      <div class="sidebar-list" id="chatList"></div>
+
+      <div class="sidebar-foot">
+        <span class="engine-mark">
+          <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="2"/>
+            <path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3m-11-5h4v4h-4z"/>
+          </svg>
+        </span>
+        <div class="engine-copy">
+          <strong class="engine-name">Ollama</strong>
+          <div class="status-wrap" role="status">
+            <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+            <span id="statusText">Connecting…</span>
+          </div>
+        </div>
+        <button class="eject-link hidden" id="freeRamBtn" type="button" title="Unload models from memory">Unload</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn open-sidebar-btn" id="openSidebarBtn" type="button" title="Open sidebar" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="5"/>
+              <line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+          </button>
+
+          <div class="menu-anchor model-picker" id="modelPicker">
+            <button class="model-trigger" id="modelTrigger" type="button" aria-controls="modelOptions" aria-expanded="false" aria-label="Select model" aria-describedby="selectedModelStatus">
+              <span id="selectedModel">Gemma 1B</span>
+              <span class="model-trigger-state" id="selectedModelStatus">Checking…</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </button>
+            <div class="popover model-options hidden" id="modelOptions" role="group" aria-label="Local models">
+              <button class="model-option" id="optModel1B" type="button" aria-pressed="true">
+                <span><strong>Gemma 3 1B</strong><small>Fast everyday chat · Text · 1.0 GB</small></span>
+                <span class="model-option-state" id="modelStatus1B">Checking…</span>
+              </button>
+              <button class="model-option" id="optModel4B" type="button" aria-pressed="false">
+                <span><strong>Gemma 3 4B</strong><small>Text and image inputs · 4.0 GB</small></span>
+                <span class="model-option-state" id="modelStatus4B">Checking…</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="icon-btn" id="themeToggleBtn" type="button" title="Switch Black / Beige" aria-label="Switch theme">
+            <svg id="themeIconSun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+            </svg>
+            <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+
+          <div class="menu-anchor">
+            <button class="icon-btn" id="tuneBtn" type="button" title="Settings" aria-label="Settings" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <line x1="4" y1="8" x2="20" y2="8"/>
+                <line x1="4" y1="16" x2="20" y2="16"/>
+                <circle cx="9" cy="8" r="2" fill="var(--bg)"/>
+                <circle cx="15" cy="16" r="2" fill="var(--bg)"/>
+              </svg>
+            </button>
+
+            <div class="popover tune-popover hidden" id="tunePopover" role="dialog" aria-label="Settings">
+              <div class="tune-head">
+                <span class="tune-title">Controls</span>
+                <span class="tune-badge" id="tuneModelBadge">Gemma 1B</span>
+              </div>
+
+              <div class="tune-card">
+                <div class="tune-card-text">
+                  <span class="tune-card-title">Think harder</span>
+                  <span class="tune-card-desc">Use Gemma 3 4B for deeper reasoning &amp; vision</span>
+                </div>
+                <button class="switch" id="thinkHarderSwitch" type="button" role="switch" aria-checked="false" aria-label="Think harder with Gemma 3 4B">
+                  <span class="switch-knob"></span>
+                </button>
+              </div>
+
+              <div class="tune-row">
+                <div class="tune-row-text">
+                  <span class="tune-label">Context window</span>
+                  <span class="tune-sub">2K uses less RAM on 7 GB laptops</span>
+                </div>
+                <div class="tune-pills">
+                  <button class="tune-pill active" id="ctx2kBtn" type="button">2K</button>
+                  <button class="tune-pill" id="ctx4kBtn" type="button">4K</button>
+                </div>
+              </div>
+
+              <div class="tune-field">
+                <label class="tune-label" for="systemPrompt">System instructions</label>
+                <textarea id="systemPrompt" rows="3" placeholder="Optional instructions…"></textarea>
+              </div>
+
+              <div class="tune-field">
+                <label class="tune-label" for="serverUrlInput">Server URL (for mobile / LAN)</label>
+                <input id="serverUrlInput" type="url" placeholder="http://127.0.0.1:7860" />
+              </div>
+
+              <div class="tune-actions">
+                <button class="tune-action" id="clearChatBtn" type="button">Clear chat</button>
+                <button class="tune-action" id="popFreeRamBtn" type="button">Eject RAM</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="canvas is-empty" id="canvas">
+        <div class="cherry-floor" aria-hidden="true">
+          <div class="cherry-floor-current"></div>
+          <div class="cherry-floor-pulse" id="cherryFloorPulse"></div>
+        </div>
+        <div class="cherry-ambient" id="cherryAmbient" aria-hidden="true">
+          <div class="cherry-field"></div>
+          <div class="cherry-pulse" id="cherryPulse"></div>
+        </div>
+        <div class="thread" id="messages" role="region" aria-label="Conversation" tabindex="0"></div>
+
+        <div class="hero-greeting" id="heroGreeting">
+          <h1>What can I help with?</h1>
+        </div>
+
+        <div class="composer-wrap" id="composerWrap">
+          <button class="jump-latest hidden" id="jumpLatest" type="button">↓ Jump to latest</button>
+          <div class="composer-stage">
+            <div class="model-notice hidden" id="modelNotice">
+              <span id="modelNoticeText" role="status"></span>
+              <button class="turn-action" id="recheckModelBtn" type="button">Check again</button>
+            </div>
+            <form class="composer" id="chatForm">
+              <div class="composer-sheen" aria-hidden="true"></div>
+              <div class="drop-banner hidden" id="dropBanner">Drop image to attach (Gemma 3 4B)</div>
+
+              <div class="attach-strip hidden" id="attachmentBar"></div>
+
+              <textarea
+                id="promptInput"
+                rows="1"
+                placeholder="Ask anything"
+                aria-label="Message Gemma"
+                autocomplete="off"
+              ></textarea>
+
+              <div class="composer-row">
+                <div class="composer-left">
+                  <input
+                    type="file"
+                    id="imageInput"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple
+                    hidden
+                  />
+                  <button class="attach-btn" id="attachBtn" type="button" title="Attach image (switches to Gemma 3 4B)" aria-label="Attach image">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                      <line x1="12" y1="5" x2="12" y2="19"/>
+                      <line x1="5" y1="12" x2="19" y2="12"/>
+                    </svg>
+                    <span>Image</span>
+                  </button>
+                  <span class="vision-indicator hidden" id="visionIndicator">Gemma 4B</span>
+                </div>
+
+                <div class="composer-right">
+                  <span class="status-whisper" id="perfStats" role="status"></span>
+                  <button class="circle-stop hidden" id="stopBtn" type="button" aria-label="Stop generating" title="Stop generating">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                      <rect x="6" y="6" width="12" height="12" rx="3"/>
+                    </svg>
+                  </button>
+                  <button class="circle-send" id="sendBtn" type="submit" aria-label="Send message" title="Send message" disabled>
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="12" y1="19" x2="12" y2="5"/>
+                      <polyline points="5 12 12 5 19 12"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div class="quick-chips" id="quickChips">
+            <button class="chip" type="button" data-prompt="Explain Rust ownership simply">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                <line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+              <span>Explain a concept</span>
+            </button>
+            <button class="chip" type="button" data-prompt="Write a clean Python script to rename files by date">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6"/>
+                <polyline points="8 6 2 12 8 18"/>
+              </svg>
+              <span>Write code</span>
+            </button>
+            <button class="chip" type="button" data-prompt="Summarize pros and cons of SQLite vs Postgres">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10"/>
+                <line x1="12" y1="20" x2="12" y2="4"/>
+                <line x1="6" y1="20" x2="6" y2="14"/>
+              </svg>
+              <span>Compare options</span>
+            </button>
+            <button class="chip" type="button" data-prompt="Give me 5 creative weekend project ideas">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+              </svg>
+              <span>Brainstorm</span>
+            </button>
+          </div>
+        </div>
+      </main>
+
+      <div class="toast hidden" id="toast"></div>
+    </div>
+  </div>
+
+  <dialog class="chat-dialog" id="chatDialog" aria-labelledby="chatDialogTitle">
+    <div class="chat-dialog-head">
+      <h2 id="chatDialogTitle"></h2>
+      <form method="dialog"><button class="icon-btn" type="submit" aria-label="Close conversation options">×</button></form>
+    </div>
+    <div class="chat-dialog-actions" id="chatDialogActions">
+      <button class="chat-dialog-action" id="renameChatBtn" type="button">Rename</button>
+      <button class="chat-dialog-action" id="pinChatBtn" type="button">Pin conversation</button>
+      <button class="chat-dialog-action" id="exportChatBtn" type="button">Export as Markdown</button>
+      <button class="chat-dialog-action chat-dialog-delete" id="deleteChatBtn" type="button">Delete conversation</button>
+    </div>
+    <form class="rename-chat-form hidden" id="renameChatForm">
+      <label for="chatTitleInput">Conversation name</label>
+      <input id="chatTitleInput" name="title" maxlength="80" required />
+      <div class="editor-actions">
+        <button class="turn-action" id="cancelRenameBtn" type="button">Cancel</button>
+        <button class="turn-action editor-submit" type="submit">Save name</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

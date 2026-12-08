@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avacadooh — Local AI Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0f0f12;
+      --surface-2: #18181d;
+      --ink: #f8fafc;
+      --muted: #9ca3af;
+      --border: #27272e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 48px 24px 80px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 64px;
+    }
+    .brand {
+      font-family: "Syne", sans-serif;
+      font-weight: 800;
+      font-size: 1.05rem;
+      letter-spacing: 0.14em;
+    }
+    .nav-link {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .nav-link:hover { color: var(--ink); border-color: #52525b; }
+    h1 {
+      font-size: clamp(2.1rem, 5vw, 3.2rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      margin: 0 0 16px;
+    }
+    .lead {
+      font-size: 1.08rem;
+      color: var(--muted);
+      max-width: 620px;
+      margin: 0 0 32px;
+    }
+    .downloads {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 56px;
+    }
+    .dl-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 18px 20px;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      text-decoration: none;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .dl-card:hover {
+      transform: translateY(-2px);
+      background: var(--surface-2);
+      border-color: #52525b;
+    }
+    .dl-card strong { font-size: 1rem; }
+    .dl-card span { font-size: 0.84rem; color: var(--muted); }
+    .section-title {
+      font-size: 1.15rem;
+      font-weight: 600;
+      margin: 0 0 14px;
+      letter-spacing: -0.015em;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+      margin-bottom: 48px;
+    }
+    .card {
+      padding: 18px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .card h3 { margin: 0 0 6px; font-size: 0.96rem; }
+    .card p { margin: 0; font-size: 0.86rem; color: var(--muted); }
+    code {
+      font-family: ui-monospace, monospace;
+      font-size: 0.86em;
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    footer a { color: var(--ink); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <span class="brand">AVACADOOH</span>
+      <a class="nav-link" href="https://github.com/sparshsharmadev/avacadooh">GitHub →</a>
+    </header>
+
+    <h1>Local AI workbench, built in Rust.</h1>
+    <p class="lead">
+      Run any Ollama model locally on your laptop or connect from your phone—with automatic model discovery, RAM-safe auto-unloading, vision support, and zero cloud tracking.
+    </p>
+
+    <div class="downloads">
+      <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/latest">
+        <strong>Linux App</strong>
+        <span>Single Rust binary + .desktop launcher</span>
+      </a>
+      <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/latest">
+        <strong>Windows App</strong>
+        <span>Standalone x86_64 .exe binary</span>
+      </a>
+      <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/tree/main/mobile">
+        <strong>Android App</strong>
+        <span>Capacitor APK sharing the exact UI</span>
+      </a>
+    </div>
+
+    <h2 class="section-title">Works With Every Local Model</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>8 GB Laptops</h3>
+        <p><code>gemma3:1b-it-qat</code>, <code>qwen3:1.7b</code>, <code>llama3.2:3b</code>, <code>qwen2.5-coder:3b</code>, <code>gemma3:4b-it-qat</code></p>
+      </div>
+      <div class="card">
+        <h3>16 GB Laptops</h3>
+        <p><code>qwen3:8b</code>, <code>llama3.1:8b</code>, <code>deepseek-r1:8b</code>, <code>qwen2.5-coder:7b</code>, <code>mistral:7b</code></p>
+      </div>
+      <div class="card">
+        <h3>Vision &amp; Multimodal</h3>
+        <p>Auto-detects <code>gemma3:4b+</code>, <code>llava</code>, <code>moondream</code>, <code>qwen2.5vl</code>, and <code>llama3.2-vision</code>.</p>
+      </div>
+    </div>
+
+    <footer>
+      <span>Built by <a href="https://github.com/sparshsharmadev">sparshsharmadev</a></span>
+      <span>MIT / Open Source · Powered by Rust + Ollama</span>
+    </footer>
+  </div>
+</body>
+</html>

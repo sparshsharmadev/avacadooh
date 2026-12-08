@@ -1,0 +1,12 @@
+[package]
+name = "avacadooh"
+version = "0.1.0"
+edition = "2024"
+description = "Fast local web chat UI in Rust for Gemma 3 1B and 4B models via Ollama"
+
+[dependencies]
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }

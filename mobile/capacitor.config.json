@@ -1,0 +1,12 @@
+{
+  "appId": "com.avacadooh.app",
+  "appName": "Avacadooh",
+  "webDir": "../static",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

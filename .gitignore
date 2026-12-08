@@ -1,0 +1,6 @@
+/target/
+mobile/node_modules/
+mobile/android/
+*.apk
+*.log
+.DS_Store
