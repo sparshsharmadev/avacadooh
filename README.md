@@ -1,6 +1,6 @@
 # Avacadooh
 
-A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio` + `reqwest`) with an embedded zero-framework web UI for running **any** local Ollama model on your laptop, desktop, or phone.
+A local AI workbench that pairs a **Rust** server with a **C++** hardware detection layer on Windows and Linux. An embedded web interface lets you download and chat with local Ollama models.
 
 - **Live Website & Downloads:** https://avacadooh.web.app
 - **Portfolio Case Study:** https://sparshsharma.lol/case-avacadooh
