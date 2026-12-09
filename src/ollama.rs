@@ -199,10 +199,10 @@ impl OllamaSetup {
     }
 
     async fn install(&self, data_dir: &Path, managed: &Path) -> Result<PathBuf, String> {
-        let asset = match (env::consts::OS, env::consts::ARCH) {
-            ("windows", "x86_64") => "ollama-windows-amd64.zip",
-            ("linux", "x86_64") => "ollama-linux-amd64.tar.zst",
-            ("linux", "aarch64") => "ollama-linux-arm64.tar.zst",
+        let (asset, expected_digest) = match (env::consts::OS, env::consts::ARCH) {
+            ("windows", "x86_64") => ("ollama-windows-amd64.zip", "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130"),
+            ("linux", "x86_64") => ("ollama-linux-amd64.tar.zst", "cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b"),
+            ("linux", "aarch64") => ("ollama-linux-arm64.tar.zst", "3c1ea88ea926ff2996ded5d2062a4fca3cccde198b2b3997603b10d121a8be67"),
             (os, arch) => {
                 return Err(format!(
                     "Automatic Ollama setup is unavailable for {os} {arch}"
@@ -229,6 +229,7 @@ impl OllamaSetup {
             .and_then(reqwest::Response::error_for_status)
             .map_err(|err| format!("Could not download Ollama: {err}"))?;
         let total = response.content_length().filter(|total| *total > 0);
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
         let mut downloaded = 0;
         let mut last_label = String::new();
         while let Some(chunk) = tokio::time::timeout(stall_timeout, response.chunk())
@@ -239,6 +240,7 @@ impl OllamaSetup {
             file.write_all(&chunk)
                 .await
                 .map_err(|err| format!("Could not save the Ollama archive: {err}"))?;
+            digest.update(&chunk);
             downloaded += chunk.len() as u64;
             let progress = match total {
                 Some(total) => format!("{}%", downloaded * 100 / total),
@@ -253,6 +255,14 @@ impl OllamaSetup {
             .await
             .map_err(|err| format!("Could not save the Ollama archive: {err}"))?;
         drop(file);
+
+        let digest = digest.finish();
+        if digest.as_ref().iter().copied().enumerate().any(|(index, byte)| {
+            let pair = &expected_digest[index * 2..index * 2 + 2];
+            u8::from_str_radix(pair, 16).ok() != Some(byte)
+        }) {
+            return Err("The Ollama archive did not match the official checksum. Select Download to retry.".into());
+        }
 
         self.progress("Extracting Ollama…");
         let managed = managed.to_path_buf();

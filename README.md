@@ -19,7 +19,7 @@ A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio
 
 ## Download and Run
 
-Get the desktop app for your platform from [GitHub Releases](https://github.com/sparshsharmadev/avacadooh/releases). Open **Models** and choose **Download** on the model you want. Avacadooh reuses a running Ollama server or installs and starts Ollama in your user account. It downloads your selected model, loads it, and opens chat. The first setup needs internet access and disk space for both Ollama and the model.
+The desktop app embeds the same HTML, CSS, and JavaScript as the web interface in a dedicated window. Get the desktop app for your platform from [GitHub Releases](https://github.com/sparshsharmadev/avacadooh/releases). Open **Models** and choose **Download** on the model you want. Avacadooh reuses a running Ollama server or installs and starts Ollama in your user account. It downloads your selected model, loads it, and opens chat. The first setup needs internet access and disk space for both Ollama and the model.
 
 ### Linux
 
@@ -32,7 +32,7 @@ chmod +x avacadooh-linux-x86_64
 
 ### Windows
 
-Double-click `avacadooh-windows-x86_64.exe`.
+Run `Avacadooh-Setup-x64.exe`. Setup adds a Start menu shortcut and installs Microsoft WebView2 if it is missing. The portable executable also works when WebView2 is already installed.
 
 ### Android
 1. Download the `.apk` from **[Releases](https://github.com/sparshsharmadev/avacadooh/releases)** and install it on your phone.
@@ -72,6 +72,10 @@ Open **http://127.0.0.1:7860**.
 | `PORT` | `7860` | HTTP server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Upstream Ollama API URL |
 | `AVACADOOH_NO_AUTO_OLLAMA` | Unset | Set to disable automatic Ollama setup and startup |
+| `AVACADOOH_COMPUTE` | Automatic | Set to `cpu` to run Avacadooh model requests on the CPU |
+| `AVACADOOH_NUM_THREADS` | Automatic | Limit the model's CPU threads, up to the threads available to the app |
+
+Avacadooh reads system memory and graphics information through native C++ code. Ollama uses the installed OS drivers for acceleration. Hardware diagnostics and the chosen compute mode are available from `/api/health`.
 
 Example:
 ```bash

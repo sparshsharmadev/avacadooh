@@ -26,10 +26,13 @@ use std::process::Command;
 use std::process::Stdio;
 use tokio::net::TcpListener;
 
+mod hardware;
 mod ollama;
+use hardware::{Compute, HardwareInfo};
 use ollama::OllamaSetup;
 
 const APP_NAME: &str = "Avacadooh";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const FALLBACK_DEFAULT_MODEL: &str = "gemma3:1b-it-qat";
 const MAX_CHAT_BODY_BYTES: usize = 25 * 1024 * 1024;
 const DEFAULT_NUM_CTX: u64 = 2048;
@@ -64,6 +67,7 @@ struct AppState {
     client: reqwest::Client,
     ollama_base: String,
     setup: Option<Arc<OllamaSetup>>,
+    compute: Compute,
 }
 
 #[derive(Debug, Deserialize)]
@@ -207,13 +211,10 @@ fn validate_chat_request(req: &mut ChatRequest) -> Result<String, String> {
 }
 
 fn physical_thread_hint() -> u64 {
-    let logical = std::thread::available_parallelism()
-        .map(|n| n.get() as u64)
-        .unwrap_or(4);
-    (logical / 2).clamp(2, 8)
+    (HardwareInfo::logical_threads() / 2).clamp(1, 8)
 }
 
-fn build_tuned_options(user_options: Option<&Value>) -> Value {
+fn build_tuned_options(user_options: Option<&Value>, compute: Compute) -> Value {
     let mut map = Map::new();
     map.insert("num_ctx".to_string(), json!(DEFAULT_NUM_CTX));
     map.insert("num_thread".to_string(), json!(physical_thread_hint()));
@@ -222,6 +223,12 @@ fn build_tuned_options(user_options: Option<&Value>) -> Value {
         for (k, v) in custom {
             map.insert(k.clone(), v.clone());
         }
+    }
+    if compute.cpu_only {
+        map.insert("num_gpu".into(), json!(0));
+    }
+    if let Some(threads) = compute.threads {
+        map.insert("num_thread".into(), json!(threads));
     }
     Value::Object(map)
 }
@@ -352,37 +359,6 @@ async fn unload_other_loaded_models(
     }
 }
 
-fn detect_system_ram_gb() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
-        for line in meminfo.lines() {
-            if let Some(rest) = line.strip_prefix("MemTotal:") {
-                let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
-                return Some((kb + 524_287) / 1_048_576);
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    if let Ok(out) = std::process::Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
-        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
-            return Some((bytes + 536_870_911) / 1_073_741_824);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-        let mut memory = MEMORYSTATUSEX {
-            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-            ..Default::default()
-        };
-        // The structure is writable and Windows requires its size in dwLength.
-        if unsafe { GlobalMemoryStatusEx(&mut memory) } != 0 {
-            return Some((memory.ullTotalPhys + 536_870_911) / 1_073_741_824);
-        }
-    }
-    None
-}
-
 async fn health_handler(State(state): State<AppState>) -> Json<Value> {
     let (setup_status, setup_in_progress) = state.setup.as_ref()
         .map_or_else(|| ("ready".into(), false), |setup| setup.status());
@@ -429,13 +405,13 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         .map(|m| m.id.clone())
         .unwrap_or_else(|| FALLBACK_DEFAULT_MODEL.to_string());
 
-    let system_ram_gb = detect_system_ram_gb();
-    let cpu_threads = std::thread::available_parallelism()
-        .map(|n| n.get() as u64)
-        .unwrap_or(4);
+    let hardware = HardwareInfo::sample();
+    let system_ram_gb = hardware.ram_gb();
+    let cpu_threads = HardwareInfo::logical_threads();
 
     Json(json!({
         "app": APP_NAME,
+        "version": APP_VERSION,
         "ollama_reachable": reachable,
         "ollama_url": state.ollama_base,
         "ollama_error": error,
@@ -444,6 +420,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "models": discovered,
         "system_ram_gb": system_ram_gb,
         "cpu_threads": cpu_threads,
+        "hardware": hardware,
+        "compute": { "cpu_only": state.compute.cpu_only, "threads": state.compute.threads },
         "setup_status": setup_status,
         "setup_in_progress": setup_in_progress,
         "managed_ollama": state.setup.is_some(),
@@ -556,7 +534,7 @@ async fn load_handler(
             "prompt": "",
             "stream": false,
             "keep_alive": "5m",
-            "options": { "num_ctx": DEFAULT_NUM_CTX }
+            "options": build_tuned_options(None, state.compute)
         }))
         .send()
         .await
@@ -586,7 +564,7 @@ async fn chat_handler(
     // Unload any other loaded model before loading the selected one so RAM stays free.
     unload_other_loaded_models(&state.client, &state.ollama_base, &model_id).await;
 
-    let options = build_tuned_options(req.options.as_ref());
+    let options = build_tuned_options(req.options.as_ref(), state.compute);
     let upstream_payload = OllamaChatRequest {
         model: &model_id,
         messages: &req.messages,
@@ -748,8 +726,17 @@ fn run_desktop_window(url: &str) {
     use wry::WebViewBuilder;
 
     let mut event_loop = EventLoop::new();
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(FAVICON_PNG));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let icon = decoder.read_info().ok().and_then(|mut reader| {
+        let mut bytes = vec![0; reader.output_buffer_size()?];
+        let output = reader.next_frame(&mut bytes).ok()?;
+        bytes.truncate(output.buffer_size());
+        tao::window::Icon::from_rgba(bytes, output.width, output.height).ok()
+    });
     let window = WindowBuilder::new()
         .with_title(APP_NAME)
+        .with_window_icon(icon)
         .with_inner_size(LogicalSize::new(1120.0, 760.0))
         .with_min_inner_size(LogicalSize::new(420.0, 520.0))
         .build(&event_loop)
@@ -809,13 +796,18 @@ fn main() {
             Ok(l) => Ok(l),
             Err(_) => {
                 let existing_url = format!("http://{open_host}:{port}");
-                let already_running = client
+                let already_running = match client
                     .get(format!("{existing_url}/api/health"))
                     .timeout(Duration::from_secs(1))
                     .send()
                     .await
-                    .map(|r| r.status().is_success())
-                    .unwrap_or(false);
+                {
+                    Ok(response) if response.status().is_success() => response
+                        .json::<Value>()
+                        .await
+                        .is_ok_and(|health| health["app"] == APP_NAME && health["version"] == APP_VERSION),
+                    _ => false,
+                };
                 if already_running {
                     return Err(Some(existing_url));
                 }
@@ -862,6 +854,7 @@ fn main() {
         client,
         ollama_base: ollama_base.clone(),
         setup: setup.clone(),
+        compute: Compute::from_environment(),
     };
     let app = build_router(state);
 
@@ -981,6 +974,7 @@ mod tests {
             client: reqwest::Client::new(),
             ollama_base,
             setup: None,
+            compute: Compute::default(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1016,9 +1010,9 @@ mod tests {
         };
         assert_eq!(validate_chat_request(&mut custom_req).unwrap(), "llama3.2:latest");
 
-        let opts = build_tuned_options(None);
+        let opts = build_tuned_options(None, Compute::default());
         assert_eq!(opts["num_ctx"], 2048);
-        assert!(opts["num_thread"].as_u64().unwrap() >= 2);
+        assert!(opts["num_thread"].as_u64().unwrap() >= 1);
 
         let mut bad_req = ChatRequest {
             model: Some("invalid model with spaces".to_string()),
