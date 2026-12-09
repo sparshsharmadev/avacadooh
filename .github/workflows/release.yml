@@ -3,7 +3,8 @@ name: Release Builds
 on:
   push:
     tags:
-      - "v*"
+      - "v0.*"
+      - "v1.*"
   workflow_dispatch:
 
 permissions:

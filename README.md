@@ -1,11 +1,29 @@
 # Avacadooh
 
-A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio` + `reqwest`) with an embedded zero-framework web UI for running **any** local Ollama model on your laptop, desktop, or phone.
+Avacadooh is a local AI chat app for Windows and Linux. The desktop app is written in C++ with Qt Widgets and runs in its own window. It uses Ollama for model downloads and local inference.
 
-- **Live Website & Downloads:** https://avacadooh.web.app
-- **Portfolio Case Study:** https://sparshsharma.lol/case-avacadooh
+## Native Desktop
 
----
+Open Avacadooh, select a model, and choose **Download and use**. If Ollama is already running, the app connects to it. On a fresh system it downloads and verifies Ollama, starts it, downloads the model you selected, and loads it for chat. The first setup needs internet access and disk space for both Ollama and the model. The app shows detected RAM, CPU threads, free storage, and model memory recommendations.
+
+- **Windows x64** uses a per-user installer with a Start menu shortcut and an optional desktop shortcut. Windows 10 22H2 or newer is required.
+- **Linux x64** uses an RPM or DEB package with a normal desktop launcher.
+- **First model** Qwen 2.5 0.5B is the smallest model in the catalog. Larger models may need more memory.
+
+### Build from source
+
+Install CMake 3.21+, a C++17 compiler, and Qt 6.4+ with Widgets and Network.
+
+```sh
+cmake -S desktop -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+The native release workflow packages Windows and Linux builds and verifies model download, loading, and local chat.
+
+## Rust Web and Mobile
+
+The earlier Rust server and embedded web interface remain available for the browser and LAN. The Android Capacitor client shares that interface.
 
 ## Key Features
 
@@ -17,22 +35,7 @@ A fast, lightweight, local-first AI workbench built in **Rust** (`axum` + `tokio
 
 ---
 
-## Download and Run
-
-Get the desktop app for your platform from [GitHub Releases](https://github.com/sparshsharmadev/avacadooh/releases). Open **Models** and choose **Download** on the model you want. Avacadooh reuses a running Ollama server or installs and starts Ollama in your user account. It downloads your selected model, loads it, and opens chat. The first setup needs internet access and disk space for both Ollama and the model.
-
-### Linux
-
-Install the Fedora RPM or extract the Linux archive and launch the binary:
-
-```bash
-chmod +x avacadooh-linux-x86_64
-./avacadooh-linux-x86_64
-```
-
-### Windows
-
-Double-click `avacadooh-windows-x86_64.exe`.
+## Android and LAN
 
 ### Android
 1. Download the `.apk` from **[Releases](https://github.com/sparshsharmadev/avacadooh/releases)** and install it on your phone.
@@ -45,14 +48,14 @@ Double-click `avacadooh-windows-x86_64.exe`.
 
 ---
 
-## Build & Run from Source
+## Build and Run the Rust Web Server
 
 Requires [Rust / Cargo](https://rustup.rs/).
 
 ```bash
 git clone https://github.com/sparshsharmadev/avacadooh.git
 cd avacadooh
-cargo run --release
+cargo run --release -- --no-open
 ```
 
 Open **http://127.0.0.1:7860**.
