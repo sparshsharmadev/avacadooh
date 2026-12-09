@@ -1,11 +1,28 @@
 {
   "hosting": {
-    "public": "static",
+    "public": "docs",
     "cleanUrls": true,
     "ignore": [
       "firebase.json",
       "**/.*",
       "**/node_modules/**"
+    ],
+    "redirects": [
+      {
+        "source": "/about{,.html}",
+        "destination": "/",
+        "type": 301
+      },
+      {
+        "source": "/models{,.html}",
+        "destination": "/#download",
+        "type": 301
+      },
+      {
+        "source": "/avacadooh-workspace.webp",
+        "destination": "/avacadooh-desktop-v2.webp",
+        "type": 301
+      }
     ]
   }
 }

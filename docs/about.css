@@ -1,6 +1,6 @@
 @font-face {
   font-family: "DM Sans";
-  src: url("/fonts/dm-sans-latin.woff2") format("woff2");
+  src: url("./fonts/dm-sans-latin.woff2") format("woff2");
   font-style: normal;
   font-weight: 100 1000;
   font-display: swap;
@@ -8,7 +8,7 @@
 
 @font-face {
   font-family: "Instrument Serif";
-  src: url("/fonts/instrument-serif-italic.woff2") format("woff2");
+  src: url("./fonts/instrument-serif-italic.woff2") format("woff2");
   font-style: italic;
   font-weight: 400;
   font-display: swap;
@@ -80,6 +80,7 @@ figcaption { padding-top: .48rem; font-size: .78rem; }
 
 #download .section-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; margin-bottom: 1.15rem; }
 .download { display: grid; grid-template-columns: minmax(0, .72fr) minmax(0, 1.6fr) minmax(0, .9fr); align-items: start; gap: .4rem 1.4rem; padding: .9rem 0; border-top: 1px solid var(--line); }
+#linux-download { scroll-margin-top: 1rem; }
 .download > a, .download .actions { font-size: .9rem; }
 .download .actions { display: grid; align-items: start; gap: .35rem; }
 .download .actions a { width: fit-content; }

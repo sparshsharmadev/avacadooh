@@ -1,618 +1,139 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="black">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Avacadooh — Local AI Chat for Windows and Linux</title>
-  <meta name="description" content="Download Avacadooh for Windows and Linux. The desktop app sets up Ollama and downloads the model you choose.">
-  <link rel="canonical" href="https://avacadooh.web.app/about">
-  <link rel="icon" type="image/png" href="./favicon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Syne:wght@700;800&display=swap"
-    rel="stylesheet"
-  />
-  <style>
-    :root,
-    html[data-theme="black"] {
-      --bg: #000000;
-      --surface: #0e0e11;
-      --surface-top: #17171c;
-      --surface-hover: #1f1f26;
-      --ink: #f8fafc;
-      --soft: #a1a1aa;
-      --muted: #71717a;
-      --border: #25252d;
-      --border-strong: #3a3a46;
-      --bevel: rgba(255, 255, 255, 0.14);
-      --lip: #050507;
-      --btn-bg: #ffffff;
-      --btn-ink: #000000;
-      --btn-lip: #a1a1aa;
-      --shadow-3d:
-        0 2px 0 var(--lip),
-        0 8px 0 #070709,
-        0 24px 60px rgba(0, 0, 0, 0.9),
-        0 0 0 1px var(--border-strong),
-        inset 0 1px 0 var(--bevel);
-    }
-
-    html[data-theme="beige"] {
-      --bg: #eae2d0;
-      --surface: #f5efe2;
-      --surface-top: #fcf9f2;
-      --surface-hover: #dfd4be;
-      --ink: #171614;
-      --soft: #4e4940;
-      --muted: #7a7265;
-      --border: #cfc4ad;
-      --border-strong: #b6a88d;
-      --bevel: rgba(255, 255, 255, 0.95);
-      --lip: #bfb297;
-      --btn-bg: #171614;
-      --btn-ink: #f5efe2;
-      --btn-lip: #000000;
-      --shadow-3d:
-        0 2px 0 #d5cab3,
-        0 8px 0 var(--lip),
-        0 24px 52px rgba(42, 36, 26, 0.16),
-        0 0 0 1px var(--border-strong),
-        inset 0 1px 0 var(--bevel);
-    }
-
-    * { box-sizing: border-box; }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg);
-      color: var(--ink);
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .wrap {
-      max-width: 980px;
-      margin: 0 auto;
-      padding: 28px 24px 72px;
-    }
-
-    /* Header */
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 56px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      text-decoration: none;
-      color: var(--ink);
-    }
-
-    .brand-word {
-      font-family: "Syne", sans-serif;
-      font-weight: 800;
-      font-size: 1rem;
-      letter-spacing: 0.14em;
-    }
-
-    .nav-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .pill-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 8px 15px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--ink);
-      text-decoration: none;
-      font-size: 0.84rem;
-      font-weight: 600;
-      cursor: pointer;
-      box-shadow: 0 2px 0 var(--lip), inset 0 1px 0 var(--bevel);
-      transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
-    }
-
-    .pill-btn:hover {
-      background: var(--surface-hover);
-      border-color: var(--border-strong);
-      transform: translateY(-1px);
-    }
-
-    .pill-btn.primary {
-      background: var(--btn-bg);
-      color: var(--btn-ink);
-      border-color: var(--btn-bg);
-      box-shadow: 0 3px 0 var(--btn-lip);
-    }
-
-    .pill-btn.primary:hover {
-      opacity: 0.92;
-    }
-
-    /* Hero */
-    .hero {
-      text-align: center;
-      max-width: 720px;
-      margin: 0 auto 44px;
-    }
-
-    .hero-tag {
-      display: inline-block;
-      padding: 5px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--soft);
-      font-size: 0.76rem;
-      font-weight: 600;
-      margin-bottom: 18px;
-    }
-
-    h1 {
-      margin: 0 0 16px;
-      font-size: clamp(2.3rem, 5.2vw, 3.6rem);
-      font-weight: 700;
-      letter-spacing: -0.035em;
-      line-height: 1.06;
-    }
-
-    .hero p {
-      margin: 0 0 28px;
-      font-size: 1.05rem;
-      line-height: 1.6;
-      color: var(--soft);
-    }
-
-    .hero-cta {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 10px;
-    }
-
-    /* 3D Interactive App Mockup */
-    .mockup-shell {
-      border-radius: 26px;
-      background: linear-gradient(180deg, var(--surface-top) 0%, var(--surface) 100%);
-      box-shadow: var(--shadow-3d);
-      overflow: hidden;
-      margin-bottom: 64px;
-    }
-
-    .mockup-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 18px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .dots {
-      display: flex;
-      gap: 6px;
-    }
-
-    .dots span {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--border-strong);
-    }
-
-    .mockup-url {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.74rem;
-      color: var(--muted);
-    }
-
-    .mockup-body {
-      display: grid;
-      grid-template-columns: 210px 1fr;
-      min-height: 310px;
-    }
-
-    .mock-side {
-      border-right: 1px solid var(--border);
-      padding: 16px 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .mock-item {
-      padding: 8px 10px;
-      border-radius: 10px;
-      font-size: 0.8rem;
-      color: var(--soft);
-    }
-
-    .mock-item.active {
-      background: var(--surface-hover);
-      color: var(--ink);
-      font-weight: 600;
-    }
-
-    .mock-main {
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 20px;
-    }
-
-    .mock-msg-user {
-      align-self: flex-end;
-      background: var(--surface-hover);
-      border: 1px solid var(--border);
-      padding: 10px 15px;
-      border-radius: 18px 18px 6px 18px;
-      font-size: 0.88rem;
-    }
-
-    .mock-msg-ai {
-      font-size: 0.9rem;
-      line-height: 1.65;
-      color: var(--ink);
-      max-width: 560px;
-    }
-
-    .mock-input {
-      border: 1px solid var(--border-strong);
-      background: var(--bg);
-      border-radius: 20px;
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 0.84rem;
-      color: var(--muted);
-    }
-
-    .mock-send {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: var(--btn-bg);
-      color: var(--btn-ink);
-      display: grid;
-      place-items: center;
-      font-weight: 700;
-    }
-
-    /* Sections */
-    .section {
-      margin-bottom: 56px;
-    }
-
-    .section-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-
-    .section-head h2 {
-      margin: 0;
-      font-size: 1.35rem;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-    }
-
-    .dl-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 14px;
-    }
-
-    .dl-card {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 20px;
-      border-radius: 20px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--ink);
-      text-decoration: none;
-      box-shadow: 0 3px 0 var(--lip), inset 0 1px 0 var(--bevel);
-      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
-    }
-
-    .dl-card:hover {
-      transform: translateY(-2px);
-      background: var(--surface-hover);
-      border-color: var(--border-strong);
-    }
-
-    .dl-card strong { font-size: 1.02rem; }
-    .dl-card span { font-size: 0.84rem; color: var(--soft); }
-    .dl-meta {
-      margin-top: 8px;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.72rem;
-      color: var(--muted);
-    }
-
-    /* Interactive Model Tabs */
-    .tabs {
-      display: inline-flex;
-      padding: 3px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      gap: 3px;
-    }
-
-    .tab-btn {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-family: inherit;
-      font-size: 0.8rem;
-      font-weight: 600;
-      padding: 6px 13px;
-      border-radius: 999px;
-      cursor: pointer;
-    }
-
-    .tab-btn.active {
-      background: var(--surface-hover);
-      color: var(--ink);
-    }
-
-    .model-panel {
-      padding: 20px;
-      border-radius: 20px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 12px;
-    }
-
-    .model-chip {
-      padding: 13px 14px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-    }
-
-    .model-chip code {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.82rem;
-      font-weight: 600;
-      color: var(--ink);
-    }
-
-    .model-chip p {
-      margin: 5px 0 0;
-      font-size: 0.78rem;
-      color: var(--soft);
-    }
-
-    /* Quickstart Code */
-    .cmd-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 18px;
-      border-radius: 16px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.84rem;
-      overflow-x: auto;
-    }
-
-    footer {
-      border-top: 1px solid var(--border);
-      padding-top: 22px;
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      font-size: 0.84rem;
-      color: var(--muted);
-    }
-
-    footer a { color: var(--ink); text-decoration: none; }
-
-    @media (max-width: 700px) {
-      .mockup-body { grid-template-columns: 1fr; }
-      .mock-side { display: none; }
-    }
-  </style>
+  <meta name="description" content="Download Avacadooh, a free desktop app for local AI chat on Windows and Linux. Pick a model and Avacadooh sets up Ollama, downloads it, and opens chat.">
+  <link rel="canonical" href="https://avacadooh.web.app/">
+  <meta name="google-site-verification" content="_7hgC4biZW4AypHzW35dXmyo8-u3kwxvM_q6syvLE6k">
+  <link rel="icon" href="./favicon.png" type="image/png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Avacadooh">
+  <meta property="og:url" content="https://avacadooh.web.app/">
+  <meta property="og:title" content="Avacadooh — Run local AI on your computer">
+  <meta property="og:description" content="A free desktop app that sets up Ollama and downloads the model you choose. Available for Windows and Linux.">
+  <meta property="og:image" content="https://avacadooh.web.app/avacadooh-desktop-v2.webp">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="900">
+  <meta property="og:image:alt" content="Avacadooh v2.0.0 displaying a local AI reply from Gemma 3 1B">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Avacadooh — Local AI Chat for Windows and Linux">
+  <meta name="twitter:description" content="Download Avacadooh, pick an Ollama model, and start chatting on your own computer.">
+  <meta name="twitter:image" content="https://avacadooh.web.app/avacadooh-desktop-v2.webp">
+  <meta name="twitter:image:alt" content="Avacadooh v2.0.0 displaying a local AI reply from Gemma 3 1B">
+  <link rel="preload" href="./fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./about.css?v=20261209-home">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": "https://avacadooh.web.app/#app",
+    "name": "Avacadooh",
+    "url": "https://avacadooh.web.app/",
+    "description": "Avacadooh is a free desktop app for local AI chat. It sets up Ollama when needed and downloads the model you choose.",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows 10 22H2 or later (x64), Linux (x86-64)",
+    "softwareVersion": "2.0.0",
+    "downloadUrl": [
+      "https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe",
+      "https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.tar.gz",
+      "https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.rpm"
+    ],
+    "screenshot": "https://avacadooh.web.app/avacadooh-desktop-v2.webp",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "author": { "@type": "Person", "name": "Sparsh Sharma", "url": "https://sparshsharma.lol/about" }
+  }
+  </script>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <a class="brand" href="#">
-        <svg viewBox="0 0 64 64" width="28" height="28" fill="none" aria-hidden="true">
-          <path d="M21 15c-1.8-4.5-4.5-8-8.2-9.5 2.1 3.3 3.2 6.8 3.2 10.2-4.2-.8-8.2.2-11.5-1.8 3 3.1 6.2 5.2 9.5 6.3-3.4 2.1-7.4 3.1-10.8 2.4 3.2 2.2 6.5 3.2 9.8 3.1-2.2 3.4-5.2 6.4-8.5 8.4 4-1 7.4-2.5 10.2-4.6-.8 3.8-.4 7.8 1.4 11.2 1-3.4 2.1-6.5 3.8-9.2 2.4 1.2 5.4 1.5 8 .4 1.2-2.2 1.8-4.8 1.1-7.4 2.6-2.8 5.8-5.4 9.5-7-3.7.4-7.1 1.5-10.1 3.2.6-3.3 2.1-6.5 4.4-9.1-3.2 1.7-6.1 4.1-8.4 7-.1-3.4.8-6.8 2.6-9.8-2.4 2.1-4.5 4.9-6 7.9Z" fill="currentColor"/>
-          <circle cx="20.5" cy="22.5" r="3.8" fill="var(--bg)"/>
-          <g transform="rotate(30 35 32)">
-            <rect x="27" y="28.5" width="7.5" height="5.8" rx="2.9" fill="currentColor"/>
-            <rect x="36.2" y="28.5" width="7.5" height="5.8" rx="2.9" fill="currentColor"/>
-            <rect x="45.4" y="28.5" width="7.5" height="5.8" rx="2.9" fill="currentColor"/>
-          </g>
-          <path d="M47.5 40.5c4.2 1.4 8.2.2 11.8-3-2.6 4.1-5.2 6.8-8.8 8 3.2 3.2 4.8 7.2 4.5 11.8-2.6-3.9-4.8-7.1-7.8-9.2-1.1 3.8-2.6 7.3-4.8 10.2.5-3.8.3-7.6-.8-11.2" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <span class="brand-word">AVACADOOH</span>
-      </a>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap masthead">
+    <a class="brand" href="./" aria-current="page">
+      <img src="./favicon.png" width="30" height="30" alt="">
+      Avacadooh
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#story">Build notes</a>
+      <a href="#download">Downloads</a>
+      <a href="https://github.com/sparshsharmadev/avacadooh">Source <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
 
-      <div class="nav-actions">
-        <button class="pill-btn" id="themeBtn" type="button">Beige</button>
-        <a class="pill-btn primary" href="https://github.com/sparshsharmadev/avacadooh">GitHub</a>
+  <main class="wrap" id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <h1 id="hero-title">Avacadooh</h1>
+        <p class="lede">Local AI chat for Windows and Linux.</p>
+        <p>Pick a model from the built-in catalog. Avacadooh sets up Ollama, downloads your model, and opens chat when it’s ready.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe">Download for Windows</a>
+          <a href="#linux-download">Download for Linux</a>
+        </div>
       </div>
-    </header>
+      <figure class="workspace">
+        <img src="./avacadooh-desktop-v2.webp" width="1440" height="900" alt="Avacadooh v2.0.0 showing a local Gemma 3 1B conversation and the chat history sidebar">
+        <figcaption>Avacadooh v2.0.0 on Linux · Gemma 3 1B</figcaption>
+      </figure>
+    </section>
 
-    <section class="hero">
-      <div class="hero-tag">Rust · C++ · Ollama</div>
-      <h1>Local AI chat for Windows and Linux.</h1>
-      <p>
-        Avacadooh is a free desktop app for local AI chat. Choose a model and it sets up Ollama if needed, downloads the model, and opens chat when it’s ready.
-      </p>
-      <div class="hero-cta">
-        <a class="pill-btn primary" href="#downloads">Download App</a>
-        <a class="pill-btn" href="https://avacadooh.web.app/about#story">Read the story</a>
+    <section id="story" class="section story" aria-labelledby="story-title">
+      <div class="section-heading">
+        <h2 id="story-title">The Windows install that failed</h2>
+        <p class="byline">By <a href="https://sparshsharma.lol/about">Sparsh Sharma</a></p>
+      </div>
+      <div class="reading">
+        <p>A friend tried Avacadooh on Windows. He opened the model picker, clicked Download, and got this message.</p>
+        <blockquote><p>“Connect to Ollama first”</p></blockquote>
+        <p>I’d been testing with Ollama running on my laptop. The first version could list the models I’d already installed. On a fresh PC, the download button left you stuck.</p>
+        <p>I rebuilt the desktop interface in Qt and realized I missed the black-and-beige chat screen I’d already made. In v2, I brought it back in its own window and fixed the first run. The app now waits for Ollama to come up before it starts pulling your model.</p>
+        <p>The <a href="https://github.com/sparshsharmadev/avacadooh/actions/runs/48289426930">release test</a> repeats that first run on clean Windows and Linux machines. It installs Ollama, downloads Qwen 2.5 0.5B, and checks that you get a reply. The server is written in Rust, with a small C++ layer that reads memory and graphics information.</p>
+        <a class="case-link" href="https://sparshsharma.lol/case-avacadooh">Read the technical case study <span aria-hidden="true">↗</span></a>
       </div>
     </section>
 
-    <div class="mockup-shell" aria-label="Avacadooh interface preview">
-      <div class="mockup-bar">
-        <div class="dots"><span></span><span></span><span></span></div>
-        <span class="mockup-url">http://127.0.0.1:7860</span>
-        <span class="mockup-url">Gemma 3 · Llama 3 · Qwen 3</span>
+    <section id="download" class="section" aria-labelledby="download-title">
+      <div class="section-heading">
+        <h2 id="download-title">Download v2.0.0</h2>
+        <a href="https://github.com/sparshsharmadev/avacadooh/releases/tag/v2.0.0">Release notes <span aria-hidden="true">↗</span></a>
       </div>
-      <div class="mockup-body">
-        <div class="mock-side">
-          <div class="mock-item active">Explain Rust ownership</div>
-          <div class="mock-item">Python file organizer</div>
-          <div class="mock-item">Vision: X-ray notes</div>
-          <div class="mock-item">SQLite vs Postgres</div>
+      <div class="downloads">
+        <div class="download">
+          <h3>Windows x64</h3>
+          <p>Run the installer, then open Avacadooh from Start. Setup adds WebView2 if needed. Supports Windows 11 and Windows 10 22H2 or later.</p>
+          <a href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe">Windows installer <span aria-hidden="true">↓</span></a>
         </div>
-        <div class="mock-main">
-          <div class="mock-msg-user">Explain Rust ownership in 2 sentences</div>
-          <div class="mock-msg-ai">
-            Rust guarantees memory safety without a garbage collector by assigning every value a single owner and freeing it when that owner leaves scope. Borrowing lets other code read or mutate data safely under compile-time rules.
+        <div class="download" id="linux-download">
+          <h3>Linux x64</h3>
+          <p>On Fedora, open the RPM in your software installer. On other distributions, extract the archive and run the app. The archive requires GTK 3 and WebKitGTK 4.1.</p>
+          <div class="actions">
+            <a href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.rpm">Fedora RPM <span aria-hidden="true">↓</span></a>
+            <a href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.tar.gz">Linux archive <span aria-hidden="true">↓</span></a>
           </div>
-          <div class="mock-input">
-            <span>Ask any local model…</span>
-            <span class="mock-send">↑</span>
-          </div>
         </div>
       </div>
-    </div>
-
-    <section class="section" id="downloads">
-      <div class="section-head">
-        <h2>Download for Your Device</h2>
-        <a class="pill-btn" href="https://avacadooh.web.app/about#download">Setup guide</a>
-      </div>
-      <div class="dl-grid">
-        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe">
-          <strong>Windows x64</strong>
-          <span>Desktop installer for Windows 11 and Windows 10 22H2 or later</span>
-          <span class="dl-meta">Avacadooh-Setup-x64.exe</span>
-        </a>
-        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.tar.gz">
-          <strong>Linux x64</strong>
-          <span>Desktop archive. A Fedora RPM is available in the setup guide.</span>
-          <span class="dl-meta">avacadooh-linux-x86_64.tar.gz</span>
-        </a>
-        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/tree/main/mobile">
-          <strong>Android</strong>
-          <span>Capacitor app sharing the exact same UI over LAN</span>
-          <span class="dl-meta">mobile/ · Capacitor Android</span>
-        </a>
-      </div>
+      <p class="first-run"><strong>First chat.</strong> Open <strong>Models</strong> and click <strong>Download</strong> next to <strong>Qwen 2.5 0.5B</strong>. It’s the smallest model in the list. The first setup needs internet access and space for both Ollama and the model.</p>
     </section>
 
-    <section class="section">
-      <div class="section-head">
-        <h2>Model suggestions by RAM</h2>
-        <div class="tabs" id="ramTabs">
-          <button class="tab-btn active" data-tier="8gb" type="button">8 GB</button>
-          <button class="tab-btn" data-tier="16gb" type="button">16 GB</button>
-          <button class="tab-btn" data-tier="32gb" type="button">32 GB+</button>
-          <button class="tab-btn" data-tier="vision" type="button">Vision</button>
+    <section class="section" id="questions" aria-labelledby="questions-title">
+      <h2 id="questions-title">Before you install</h2>
+      <dl class="questions">
+        <div>
+          <dt>I already have Ollama. Can I use it?</dt>
+          <dd>Yes. Avacadooh connects to Ollama if it’s running locally and shows the models you’ve already downloaded.</dd>
         </div>
-      </div>
-      <div class="model-panel" id="modelPanel"></div>
-    </section>
-
-    <section class="section">
-      <div class="section-head">
-        <h2>Build From Source</h2>
-      </div>
-      <div class="cmd-box">
-        <span id="cloneCmd">git clone https://github.com/sparshsharmadev/avacadooh &amp;&amp; cd avacadooh &amp;&amp; cargo run --release</span>
-        <button class="pill-btn" id="copyCmdBtn" type="button">Copy</button>
-      </div>
-    </section>
-
-    <footer>
-      <span>Built by <a href="https://github.com/sparshsharmadev">sparshsharmadev</a></span>
-      <span>Rust · Axum · Ollama</span>
-    </footer>
-  </div>
-
-  <script>
-    const TIERS = {
-      "8gb": [
-        { id: "gemma3:1b-it-qat", desc: "1.0 GB · Fast everyday default" },
-        { id: "qwen3:1.7b", desc: "1.4 GB · Compact with reasoning mode" },
-        { id: "llama3.2:3b", desc: "2.0 GB · Balanced 3B general chat" },
-        { id: "gemma3:4b-it-qat", desc: "4.0 GB · Vision + deeper reasoning" }
-      ],
-      "16gb": [
-        { id: "qwen3:8b", desc: "5.2 GB · Strong all-rounder & coding" },
-        { id: "llama3.1:8b", desc: "4.7 GB · Classic Meta 8B chat" },
-        { id: "deepseek-r1:8b", desc: "4.9 GB · Step-by-step reasoning" },
-        { id: "qwen2.5-coder:7b", desc: "4.7 GB · Dedicated coding assistant" }
-      ],
-      "32gb": [
-        { id: "gemma3:12b", desc: "8.1 GB · High-nuance multimodal" },
-        { id: "qwen3:14b", desc: "9.0 GB · Strong reasoning & code" },
-        { id: "gemma3:27b", desc: "17 GB · Flagship open Gemma" },
-        { id: "qwen3:32b", desc: "20 GB · Heavyweight local model" }
-      ],
-      "vision": [
-        { id: "gemma3:4b-it-qat", desc: "4.0 GB · Text + image understanding" },
-        { id: "moondream", desc: "1.7 GB · Ultra-light edge vision" },
-        { id: "llava:7b", desc: "4.7 GB · General image Q&A" },
-        { id: "llama3.2-vision", desc: "7.9 GB · High-res document vision" }
-      ]
-    };
-
-    const panel = document.getElementById("modelPanel");
-    function renderTier(tier) {
-      panel.innerHTML = TIERS[tier].map(m => `
-        <div class="model-chip">
-          <code>${m.id}</code>
-          <p>${m.desc}</p>
+        <div>
+          <dt>Can I chat offline?</dt>
+          <dd>Yes, once your local model has finished downloading. Ollama runs it on your computer. Available RAM and GPU support affect which models fit and how quickly they reply.</dd>
         </div>
-      `).join("");
-    }
-    renderTier("8gb");
+      </dl>
+    </section>
+  </main>
 
-    document.getElementById("ramTabs").addEventListener("click", (e) => {
-      const btn = e.target.closest(".tab-btn");
-      if (!btn) return;
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      renderTier(btn.dataset.tier);
-    });
-
-    const themeBtn = document.getElementById("themeBtn");
-    themeBtn.addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme");
-      const next = cur === "black" ? "beige" : "black";
-      document.documentElement.setAttribute("data-theme", next);
-      themeBtn.textContent = next === "black" ? "Beige" : "Black";
-    });
-
-    const copyBtn = document.getElementById("copyCmdBtn");
-    copyBtn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(document.getElementById("cloneCmd").textContent);
-      copyBtn.textContent = "Copied";
-      setTimeout(() => copyBtn.textContent = "Copy", 1400);
-    });
-  </script>
+  <footer class="wrap">
+    <span>Avacadooh by Sparsh Sharma</span>
+    <a href="https://github.com/sparshsharmadev/avacadooh/issues">Report an issue</a>
+  </footer>
 </body>
 </html>
