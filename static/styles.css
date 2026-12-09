@@ -2651,3 +2651,8 @@ html[data-theme="beige"] .model-badge.compat-tight {
 html[data-theme="beige"] .model-badge.compat-warn {
   color: #b91c1c;
 }
+
+.sidebar-about-link {
+  align-self: flex-start;
+  margin: .45rem .85rem;
+}

@@ -2,7 +2,8 @@
 
 A local AI workbench that pairs a **Rust** server with a **C++** hardware detection layer on Windows and Linux. An embedded web interface lets you download and chat with local Ollama models.
 
-- **Live Website & Downloads:** https://avacadooh.web.app
+- [Project site, desktop downloads, and origin story](https://avacadooh.web.app/about)
+- [Open the web workspace](https://avacadooh.web.app)
 - **Portfolio Case Study:** https://sparshsharma.lol/case-avacadooh
 
 ---

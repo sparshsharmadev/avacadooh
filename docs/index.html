@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Avacadooh — Local AI Workbench</title>
+  <title>Avacadooh — Local AI Chat for Windows and Linux</title>
+  <meta name="description" content="Download Avacadooh for Windows and Linux. The desktop app sets up Ollama and downloads the model you choose.">
+  <link rel="canonical" href="https://avacadooh.web.app/about">
   <link rel="icon" type="image/png" href="./favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -460,14 +462,14 @@
     </header>
 
     <section class="hero">
-      <div class="hero-tag">Rust + Ollama · 100% Local</div>
-      <h1>Run any local AI model, anywhere.</h1>
+      <div class="hero-tag">Rust · C++ · Ollama</div>
+      <h1>Local AI chat for Windows and Linux.</h1>
       <p>
-        Avacadooh is a fast, single-binary local AI workbench built in Rust. It auto-discovers every Ollama model on your machine, prevents swap lag on 8 GB laptops, and connects seamlessly across Linux, Windows, and Android.
+        Avacadooh is a free desktop app for local AI chat. Choose a model and it sets up Ollama if needed, downloads the model, and opens chat when it’s ready.
       </p>
       <div class="hero-cta">
         <a class="pill-btn primary" href="#downloads">Download App</a>
-        <a class="pill-btn" href="https://github.com/sparshsharmadev/avacadooh#readme">Read Docs</a>
+        <a class="pill-btn" href="https://avacadooh.web.app/about#story">Read the story</a>
       </div>
     </section>
 
@@ -500,17 +502,18 @@
     <section class="section" id="downloads">
       <div class="section-head">
         <h2>Download for Your Device</h2>
+        <a class="pill-btn" href="https://avacadooh.web.app/about#download">Setup guide</a>
       </div>
       <div class="dl-grid">
-        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/latest">
-          <strong>Linux</strong>
-          <span>Standalone x86_64 Rust binary + .desktop launcher</span>
-          <span class="dl-meta">avacadooh-linux-x86_64</span>
+        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe">
+          <strong>Windows x64</strong>
+          <span>Desktop installer for Windows 11 and Windows 10 22H2 or later</span>
+          <span class="dl-meta">Avacadooh-Setup-x64.exe</span>
         </a>
-        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/latest">
-          <strong>Windows</strong>
-          <span>Standalone x86_64 executable for Windows 10/11</span>
-          <span class="dl-meta">avacadooh-windows-x86_64.exe</span>
+        <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.tar.gz">
+          <strong>Linux x64</strong>
+          <span>Desktop archive. A Fedora RPM is available in the setup guide.</span>
+          <span class="dl-meta">avacadooh-linux-x86_64.tar.gz</span>
         </a>
         <a class="dl-card" href="https://github.com/sparshsharmadev/avacadooh/tree/main/mobile">
           <strong>Android</strong>
@@ -522,7 +525,7 @@
 
     <section class="section">
       <div class="section-head">
-        <h2>Supported Models by RAM</h2>
+        <h2>Model suggestions by RAM</h2>
         <div class="tabs" id="ramTabs">
           <button class="tab-btn active" data-tier="8gb" type="button">8 GB</button>
           <button class="tab-btn" data-tier="16gb" type="button">16 GB</button>

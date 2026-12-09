@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://avacadooh.web.app/sitemap.xml
