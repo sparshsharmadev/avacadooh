@@ -21,10 +21,8 @@
   <meta name="twitter:description" content="Download Avacadooh, pick an Ollama model, and start chatting on your own computer.">
   <meta name="twitter:image" content="https://avacadooh.web.app/avacadooh-workspace.webp">
   <meta name="twitter:image:alt" content="The Avacadooh chat workspace in its black theme">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Instrument+Serif:ital@0;1&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/about.css">
+  <link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/about.css?v=20261209">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -56,82 +54,84 @@
       Avacadooh
     </a>
     <nav aria-label="Main navigation">
-      <a href="#story">Story</a>
-      <a href="#download">Download</a>
+      <a href="#story">Build notes</a>
+      <a href="#download">Downloads</a>
       <a href="/">Open chat <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
+
   <main class="wrap" id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <h1 id="hero-title">Local AI chat for <em>Windows and Linux.</em></h1>
-        <p>Avacadooh is a free desktop app for running Ollama models on your computer. Choose a model and Avacadooh sets up Ollama if needed, downloads the model, and opens chat when it’s ready.</p>
+        <h1 id="hero-title">Avacadooh</h1>
+        <p class="lede">Run Ollama models on your computer.</p>
+        <p>Pick a model to download and chat with. Avacadooh installs Ollama if you don’t have it. Free for Windows and Linux.</p>
         <div class="actions">
-          <a class="button primary" href="#download">Download Avacadooh</a>
-          <a class="button" href="https://github.com/sparshsharmadev/avacadooh">View source</a>
+          <a class="button" href="#download">Get the desktop app</a>
+          <a href="https://github.com/sparshsharmadev/avacadooh">View source</a>
         </div>
       </div>
       <figure class="workspace">
         <img src="/avacadooh-workspace.webp" width="1440" height="910" alt="Avacadooh chat window with its model selector and message box">
+        <figcaption>The Avacadooh chat workspace</figcaption>
       </figure>
     </section>
 
-    <section id="download" class="section">
-      <h2>Download Avacadooh v2.0.0</h2>
+    <section id="story" class="section story" aria-labelledby="story-title">
+      <div class="section-heading">
+        <h2 id="story-title">The Windows install that failed</h2>
+        <p class="byline">By <a href="https://sparshsharma.lol/about">Sparsh Sharma</a></p>
+      </div>
+      <div class="reading">
+        <p>A friend tried Avacadooh on Windows. He opened the model picker, clicked Download, and got this message.</p>
+        <blockquote><p>“Connect to Ollama first”</p></blockquote>
+        <p>I’d been testing with Ollama running on my laptop. The first version could list the models I’d already installed. On a fresh PC, the download button left you stuck.</p>
+        <p>I rebuilt the desktop interface in Qt and realized I missed the black-and-beige chat screen I’d already made. In v2, I brought it back in its own window and fixed the first run. The app now waits for Ollama to come up before it starts pulling your model.</p>
+        <p>The <a href="https://github.com/sparshsharmadev/avacadooh/actions/runs/48289426930">release test</a> repeats that first run on clean Windows and Linux machines. It installs Ollama, downloads Qwen 2.5 0.5B, and checks that you get a reply. The server is written in Rust, with a small C++ layer that reads memory and graphics information.</p>
+        <a class="case-link" href="https://sparshsharma.lol/case-avacadooh">Read the technical case study <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+
+    <section id="download" class="section" aria-labelledby="download-title">
+      <div class="section-heading">
+        <h2 id="download-title">Download v2.0.0</h2>
+        <a href="https://github.com/sparshsharmadev/avacadooh/releases/tag/v2.0.0">Release notes <span aria-hidden="true">↗</span></a>
+      </div>
       <div class="downloads">
         <div class="download">
           <h3>Windows x64</h3>
-          <p>On Windows 11 or Windows 10 version 22H2 and later, open the installer and follow the prompts. Setup installs WebView2 if needed. Launch Avacadooh from the Start menu.</p>
-          <a class="button primary" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe">Download Windows installer</a>
+          <p>Run the installer, then open Avacadooh from Start. Setup adds WebView2 if needed. Supports Windows 11 and Windows 10 22H2 or later.</p>
+          <a href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/Avacadooh-Setup-x64.exe">Windows installer <span aria-hidden="true">↓</span></a>
         </div>
         <div class="download">
           <h3>Linux x64</h3>
-          <p>On Fedora, open the RPM with your software installer. For other distributions, extract the archive and run the included app. The archive needs GTK 3 and WebKitGTK 4.1.</p>
+          <p>On Fedora, open the RPM in your software installer. On other distributions, extract the archive and run the app. The archive requires GTK 3 and WebKitGTK 4.1.</p>
           <div class="actions">
-            <a class="button primary" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.rpm">Download Fedora RPM</a>
-            <a class="button" href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.tar.gz">Download Linux archive</a>
+            <a href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.rpm">Fedora RPM <span aria-hidden="true">↓</span></a>
+            <a href="https://github.com/sparshsharmadev/avacadooh/releases/download/v2.0.0/avacadooh-linux-x86_64.tar.gz">Linux archive <span aria-hidden="true">↓</span></a>
           </div>
         </div>
       </div>
-      <p class="first-run"><strong>Start with Qwen 2.5 0.5B.</strong> Open <strong>Models</strong> and click <strong>Download</strong> next to it. It’s the smallest model in the catalog. The first setup needs internet access and free space for Ollama and the model.</p>
+      <p class="first-run"><strong>First chat.</strong> Open <strong>Models</strong> and click <strong>Download</strong> next to <strong>Qwen 2.5 0.5B</strong>. It’s the smallest model in the list. The first setup needs internet access and space for both Ollama and the model.</p>
     </section>
 
-    <section class="section story" id="story">
-      <h2>The story behind Avacadooh</h2>
-      <div class="reading">
-        <p>The first version was a small Rust web interface around Ollama. If an Ollama server was already running, Avacadooh could discover its models and give you a place to chat. On the machine where it was built, that assumption was easy to miss.</p>
-        <p>Then came a test on a friend’s Windows PC. The download button was there, but the app asked for an Ollama connection before it could do anything. A new user had to learn what Ollama was before they could even try a model. That became the first problem the desktop app had to solve.</p>
-        <p>There was a detour into a native Qt interface. It gave Avacadooh a desktop window, but it also took away the black-and-beige workspace that people were meant to recognize. Version 2.0 restored the original interface in its own window and kept the work on automatic setup. The desktop build still uses a Rust server, with a small C++ layer to read memory and graphics information on Windows and Linux.</p>
-        <p>Now the release check starts with a clean machine and ends with a reply. The <a href="https://github.com/sparshsharmadev/avacadooh/actions/runs/48289426930">Windows and Linux release checks</a> installed Ollama, pulled Qwen 2.5 0.5B, loaded it, and completed a local chat. That first reply is the part of the project I wanted everyone to get to.</p>
-        <p class="byline">Sparsh Sharma · <a href="https://sparshsharma.lol/case-avacadooh">Read the portfolio case study</a></p>
-      </div>
-    </section>
-
-    <section class="section" id="questions">
-      <h2>Questions before you start</h2>
+    <section class="section" id="questions" aria-labelledby="questions-title">
+      <h2 id="questions-title">Before you install</h2>
       <dl class="questions">
         <div>
-          <dt>What is Avacadooh?</dt>
-          <dd>Avacadooh is a desktop chat app for local AI models on Windows and Linux. Ollama runs the models, and Avacadooh handles setup, model selection, downloads, and chat.</dd>
+          <dt>I already have Ollama. Can I use it?</dt>
+          <dd>Yes. Avacadooh connects to Ollama if it’s running locally and shows the models you’ve already downloaded.</dd>
         </div>
         <div>
-          <dt>Do I have to install Ollama myself?</dt>
-          <dd>The desktop app uses an existing Ollama server if it can reach one. Otherwise it downloads and starts Ollama for you.</dd>
-        </div>
-        <div>
-          <dt>Can I use it offline?</dt>
-          <dd>After setup and the model download, you can generate replies offline with a local Ollama model. You need an internet connection to download more models.</dd>
-        </div>
-        <div>
-          <dt>Where does the model run?</dt>
-          <dd>With the default desktop setup and a local model, Ollama generates replies on your computer. Available RAM and GPU support affect which models fit and how fast they run.</dd>
+          <dt>Can I chat offline?</dt>
+          <dd>Yes, once your local model has finished downloading. Ollama runs it on your computer. Available RAM and GPU support affect which models fit and how quickly they reply.</dd>
         </div>
       </dl>
     </section>
   </main>
+
   <footer class="wrap">
     <span>Avacadooh by Sparsh Sharma</span>
-    <a href="https://github.com/sparshsharmadev/avacadooh/releases/tag/v2.0.0">Release notes</a>
     <a href="https://github.com/sparshsharmadev/avacadooh/issues">Report an issue</a>
   </footer>
 </body>
