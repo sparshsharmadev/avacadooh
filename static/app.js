@@ -30,6 +30,8 @@
   let healthRequest = null;
   let pendingImages = [];
   let attachmentReads = 0;
+  let permissionMode = "ask";
+  let workspacePath = "";
   const drafts = new Map();
   let toastTimer = null;
   let closePromptEditor = null;
@@ -86,8 +88,14 @@
     historySearch: document.getElementById("historySearch"),
     jumpLatest: document.getElementById("jumpLatest"),
     visionIndicator: document.getElementById("visionIndicator"),
+    agentToggleBtn: document.getElementById("agentToggleBtn"),
+    workspaceIndicator: document.getElementById("workspaceIndicator"),
     systemPrompt: document.getElementById("systemPrompt"),
     serverUrlInput: document.getElementById("serverUrlInput"),
+    workspaceInput: document.getElementById("workspaceInput"),
+    workspaceSaveBtn: document.getElementById("workspaceSaveBtn"),
+    workspaceStatus: document.getElementById("workspaceStatus"),
+    permissionPills: document.getElementById("permissionPills"),
     statusDot: document.getElementById("statusDot"),
     statusText: document.getElementById("statusText"),
     canvas: document.getElementById("canvas"),
@@ -111,11 +119,12 @@
     perfStats: document.getElementById("perfStats"),
   };
 
-  function createChat(model = DEFAULT_MODEL) {
+  function createChat(model = DEFAULT_MODEL, agent = false) {
     return {
       id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
       title: "New chat",
       model,
+      agent,
       messages: [],
       updatedAt: Date.now(),
     };
@@ -135,6 +144,120 @@
       return "http://10.0.2.2:7860";
     }
     return "";
+  }
+
+  function agentSupported() {
+    return detectedBackend.mode === "avacadooh" && connection !== "disconnected";
+  }
+
+  function workspaceBaseName() {
+    if (!workspacePath) return "";
+    const parts = workspacePath.split(/[\\/]+/).filter(Boolean);
+    return parts.at(-1) || workspacePath;
+  }
+
+  function updateAgentUI() {
+    const chat = getActiveChat();
+    const supported = agentSupported();
+    const enabled = Boolean(chat.agent) && supported;
+    els.agentToggleBtn.classList.toggle("active", enabled);
+    els.agentToggleBtn.setAttribute("aria-pressed", String(Boolean(chat.agent)));
+    els.agentToggleBtn.disabled = Boolean(activeController) || !supported;
+    els.agentToggleBtn.title = supported
+      ? "Agent mode can read, edit, and run commands in a workspace"
+      : "Agent mode needs the Avacadooh server";
+
+    els.workspaceIndicator.classList.toggle("hidden", !enabled);
+    if (enabled) {
+      els.workspaceIndicator.textContent = workspacePath ? workspaceBaseName() : "No workspace";
+      els.workspaceIndicator.classList.toggle("warn", !workspacePath);
+      els.workspaceIndicator.title = workspacePath
+        ? `Agent workspace: ${workspacePath}`
+        : "Set a workspace in Settings to enable file and terminal tools";
+    }
+
+    if (document.activeElement !== els.workspaceInput) els.workspaceInput.value = workspacePath;
+    els.workspaceInput.disabled = Boolean(activeController) || !supported;
+    els.workspaceSaveBtn.disabled = Boolean(activeController) || !supported;
+    els.workspaceSaveBtn.classList.toggle("is-active", Boolean(workspacePath));
+    els.workspaceStatus.textContent = workspacePath
+      ? `Tools only see files under ${workspacePath}`
+      : "No workspace selected — file and terminal tools are off";
+    els.workspaceStatus.classList.toggle("warn", !workspacePath);
+
+    for (const button of els.permissionPills.querySelectorAll(".tune-pill")) {
+      button.classList.toggle("active", button.dataset.mode === permissionMode);
+      button.disabled = Boolean(activeController) || !supported;
+    }
+  }
+
+  function setAgentMode(enabled) {
+    if (activeController) return;
+    if (enabled && !agentSupported()) {
+      showToast("Agent mode needs the Avacadooh server");
+      return;
+    }
+    const chat = getActiveChat();
+    if (enabled && pendingImages.length) {
+      showToast("Remove images before enabling Agent mode");
+      return;
+    }
+    chat.agent = Boolean(enabled);
+    saveState();
+    updateModelUI();
+    if (enabled) {
+      if (!workspacePath) {
+        showToast("Choose an agent workspace in Settings");
+        els.tunePopover.classList.remove("hidden");
+        els.tuneBtn.setAttribute("aria-expanded", "true");
+        els.workspaceInput.focus();
+      } else {
+        showToast(`Agent mode on — ${workspaceBaseName()}`);
+      }
+    } else {
+      showToast("Agent mode off");
+    }
+  }
+
+  async function saveWorkspace() {
+    if (activeController || !agentSupported()) return;
+    const requested = els.workspaceInput.value.trim();
+    els.workspaceSaveBtn.disabled = true;
+    try {
+      const res = await fetch(`${getApiBase()}/api/workspace`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: requested }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      workspacePath = data.workspace || "";
+      els.workspaceInput.value = workspacePath;
+      showToast(workspacePath ? `Workspace: ${workspacePath}` : "Workspace cleared");
+    } catch (err) {
+      showToast(err.message || "Could not set workspace");
+    } finally {
+      updateModelUI();
+    }
+  }
+
+  async function setPermissionMode(mode) {
+    if (activeController || !agentSupported() || mode === permissionMode) return;
+    try {
+      const res = await fetch(`${getApiBase()}/api/permissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      permissionMode = data.mode || mode;
+      showToast(`Permissions: ${permissionMode}`);
+    } catch (err) {
+      showToast(err.message || "Could not change permissions");
+    } finally {
+      updateAgentUI();
+    }
   }
 
   function formatBytes(bytes) {
@@ -439,8 +562,10 @@
 
   function updateComposerHasText() {
     const has = Boolean(els.promptInput.value.trim()) || pendingImages.length > 0;
+    const agentOn = Boolean(getActiveChat().agent) && agentSupported();
     els.chatForm.classList.toggle("has-draft", els.promptInput.value.length > 0);
     els.sendBtn.disabled = !has || Boolean(activeController) || attachmentReads > 0;
+    els.attachBtn.disabled = Boolean(activeController) || attachmentReads > 0 || agentOn;
     els.visionIndicator.classList.toggle("hidden", pendingImages.length === 0);
   }
 
@@ -488,17 +613,23 @@
     els.ctx2kBtn.classList.toggle("active", ctx === 2048);
     els.ctx4kBtn.classList.toggle("active", ctx === 4096);
 
-    els.promptInput.placeholder = !meta
-      ? ((connection === "online" || managedOllama) ? "Download a model below to start chatting" : "Connect Ollama to start chatting")
-      : meta.supports_vision
-        ? `Ask ${modelName} (or drop an image)`
-        : `Ask ${modelName} anything`;
+    const agentOn = Boolean(chat.agent) && agentSupported();
+    els.promptInput.placeholder = agentOn
+      ? (workspacePath
+        ? `Ask ${modelName} to inspect or edit ${workspaceBaseName()}…`
+        : "Ask the agent — set a workspace in Settings")
+      : !meta
+        ? ((connection === "online" || managedOllama) ? "Download a model below to start chatting" : "Connect Ollama to start chatting")
+        : meta.supports_vision
+          ? `Ask ${modelName} (or drop an image)`
+          : `Ask ${modelName} anything`;
 
     if (meta && !meta.supports_vision && pendingImages.length > 0) {
       pendingImages = [];
       renderAttachments();
     }
     updateComposerHasText();
+    updateAgentUI();
   }
 
   function renderSidebar() {
@@ -604,6 +735,17 @@
         parts.push(previews.map((src, index) => "![Attached image " + (index + 1) + "](" + src + ")").join("\n"));
       } else if (msg.images?.length) {
         parts.push("_Images were attached to this message._");
+      }
+      if (Array.isArray(msg.agentItems) && msg.agentItems.length > 0) {
+        const actions = msg.agentItems.map((item) => {
+          const summary = agentArgumentSummary(item.tool || item.name, item.arguments);
+          if (item.kind === "permission") {
+            return `- Permission for \`${item.tool}\`${summary ? `: ${summary}` : ""} — ${item.status}`;
+          }
+          const status = item.status === "ok" ? "done" : item.status || "running";
+          return `- Tool \`${item.name}\`${summary ? `: ${summary}` : ""} — ${status}`;
+        });
+        parts.push(actions.join("\n"));
       }
       if (msg.stopped) parts.push("_Generation stopped._");
       if (msg.error) parts.push("Error: " + msg.error);
@@ -826,7 +968,7 @@
       closePromptEditor(false);
 
       if (branching) {
-        const branch = createChat(model);
+        const branch = createChat(model, Boolean(chat.agent));
         branch.messages = [...chat.messages.slice(0, index), revised];
         branch.title = promptTitle(revised.content);
         state.chats.push(branch);
@@ -850,9 +992,155 @@
       msg.content.startsWith("**Error:**") || msg.content.includes("\n\n**Error:**");
   }
 
+  function agentArgumentSummary(name, args) {
+    if (!args || typeof args !== "object" || Array.isArray(args)) return "";
+    let text = "";
+    if (name === "run_command") {
+      text = String(args.command || "");
+      if (args.timeout_secs) text += `  (${args.timeout_secs}s timeout)`;
+    } else if (name === "glob") {
+      text = `${args.pattern || "*"} in ${args.path || "."}`;
+    } else if (name === "grep") {
+      text = `${args.pattern || ""} in ${args.path || "."}`;
+    } else if (typeof args.path === "string") {
+      text = args.path + (args.pattern ? ` — ${args.pattern}` : "");
+    } else {
+      text = Object.entries(args).map(([key, value]) => `${key}: ${String(value)}`).join(", ");
+    }
+    return text.length > 240 ? `${text.slice(0, 237)}…` : text;
+  }
+
+  function agentToolStatusLabel(item) {
+    if (item.status === "ok") return "Done";
+    if (item.status === "failed") return "Failed";
+    if (item.status === "cancelled") return "Cancelled";
+    return "Running";
+  }
+
+  function createToolCard(item) {
+    const card = document.createElement("div");
+    card.className = `agent-card tool-card ${item.status || "running"}`;
+    const head = document.createElement("div");
+    head.className = "agent-card-head";
+    const icon = document.createElement("span");
+    icon.className = "agent-tool-icon";
+    icon.textContent = ">";
+    const name = document.createElement("strong");
+    name.textContent = item.name || "tool";
+    const status = document.createElement("span");
+    status.className = "agent-card-status";
+    status.textContent = agentToolStatusLabel(item);
+    head.append(icon, name, status);
+
+    const summaryText = agentArgumentSummary(item.name, item.arguments);
+    const summary = document.createElement("code");
+    summary.className = "agent-card-args";
+    summary.textContent = summaryText || "No arguments";
+    card.append(head, summary);
+
+    if (item.result) {
+      const details = document.createElement("details");
+      details.className = "agent-card-output";
+      details.open = item.status === "failed";
+      const label = document.createElement("summary");
+      label.textContent = item.truncated ? "Output (truncated)" : "Output";
+      const pre = document.createElement("pre");
+      pre.textContent = item.result;
+      details.append(label, pre);
+      card.appendChild(details);
+    }
+    return card;
+  }
+
+  function renderAgentActivity(container, msg) {
+    const items = Array.isArray(msg.agentItems) ? msg.agentItems : [];
+    container.replaceChildren();
+    container.classList.toggle("hidden", items.length === 0);
+    for (const item of items) {
+      if (item.kind === "permission") {
+        container.appendChild(createPermissionCard(item, msg, container));
+      } else {
+        container.appendChild(createToolCard(item));
+      }
+    }
+  }
+
+  function createPermissionCard(item, msg, container) {
+    const card = document.createElement("div");
+    card.className = `agent-card permission-card ${item.status || "pending"}`;
+    const head = document.createElement("div");
+    head.className = "agent-card-head";
+    const title = document.createElement("strong");
+    title.textContent = item.status?.startsWith("sending")
+      ? "Sending decision…"
+      : item.status === "approved"
+        ? "Permission approved"
+        : item.status === "denied"
+          ? "Permission denied"
+          : item.status === "expired" || item.status === "cancelled"
+            ? "Permission request closed"
+            : "Permission needed";
+    const name = document.createElement("span");
+    name.className = "agent-card-status";
+    name.textContent = item.tool || "tool";
+    head.append(title, name);
+
+    const detail = document.createElement("code");
+    detail.className = "agent-card-args";
+    detail.textContent = agentArgumentSummary(item.tool, item.arguments) || "No arguments";
+    card.append(head, detail);
+
+    if (item.status === "pending") {
+      const actions = document.createElement("div");
+      actions.className = "permission-actions";
+      const allow = document.createElement("button");
+      allow.type = "button";
+      allow.className = "permission-btn allow";
+      allow.textContent = "Allow";
+      const deny = document.createElement("button");
+      deny.type = "button";
+      deny.className = "permission-btn deny";
+      deny.textContent = "Deny";
+      allow.addEventListener("click", () => respondToPermission(item, true, msg, container));
+      deny.addEventListener("click", () => respondToPermission(item, false, msg, container));
+      actions.append(allow, deny);
+      card.appendChild(actions);
+    } else if (item.error) {
+      const note = document.createElement("span");
+      note.className = "permission-note warn";
+      note.textContent = item.error;
+      card.appendChild(note);
+    }
+    return card;
+  }
+
+  async function respondToPermission(item, approved, msg, container) {
+    if (item.status !== "pending") return;
+    item.status = approved ? "sending-approve" : "sending-deny";
+    item.error = "";
+    renderAgentActivity(container, msg);
+    try {
+      const res = await fetch(`${getApiBase()}/api/permissions/respond`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, approved }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      item.status = approved ? "approved" : "denied";
+    } catch (err) {
+      item.status = "pending";
+      item.error = err.message || "Could not send the decision";
+      showToast(item.error);
+    }
+    renderAgentActivity(container, msg);
+  }
+
   function renderResponse(turn, chat, msg, streaming) {
     const prose = turn.querySelector(".assistant-prose");
-    const fallback = msg.stopped ? "_Stopped before the first token._" : "_Response interrupted._";
+    const fallback = msg.agent
+      ? (msg.stopped ? "_Agent stopped._" : "_The agent finished without a final answer._")
+      : (msg.stopped ? "_Stopped before the first token._" : "_Response interrupted._");
     prose.innerHTML = msg.content || !msg.error ? renderMarkdown(msg.content || (streaming ? "" : fallback)) : "";
     if (streaming) return;
 
@@ -861,6 +1149,16 @@
       error.className = "response-error";
       error.textContent = msg.error;
       prose.appendChild(error);
+    }
+
+    if (Array.isArray(msg.agentItems) && msg.agentItems.length > 0) {
+      let activity = turn.querySelector(".agent-activity");
+      if (!activity) {
+        activity = document.createElement("div");
+        activity.className = "agent-activity";
+        turn.insertBefore(activity, prose);
+      }
+      renderAgentActivity(activity, msg);
     }
 
     const metaBar = document.createElement("div");
@@ -893,7 +1191,8 @@
 
     const info = document.createElement("span");
     const model = modelLabel(msg.model);
-    info.textContent = [model, msg.stats, msg.stopped ? "Stopped" : ""].filter(Boolean).join(" · ");
+    const reason = msg.agentReason === "max_steps" ? "Step limit" : "";
+    info.textContent = [model, msg.stats, reason, msg.stopped ? "Stopped" : ""].filter(Boolean).join(" · ");
     metaBar.appendChild(info);
     turn.appendChild(metaBar);
   }
@@ -999,6 +1298,7 @@
     els.attachBtn.disabled = streaming;
     els.thinkHarderSwitch.disabled = streaming;
     for (const button of els.messages.querySelectorAll(".turn-action")) button.disabled = streaming;
+    updateAgentUI();
     renderModelOptions();
     updateComposerHasText();
   }
@@ -1323,6 +1623,10 @@
       setupStatus = data.setup_status || "";
       managedOllama = data.managed_ollama === true;
       setupInProgress = data.setup_in_progress === true;
+      workspacePath = typeof data.workspace === "string" ? data.workspace : "";
+      if (["read-only", "ask", "allow"].includes(data.permission_mode)) {
+        permissionMode = data.permission_mode;
+      }
       connection = data.ollama_reachable ? "online" : "offline";
       clearTimeout(setupPollTimer);
       if (connection === "offline" && (setupInProgress || (managedOllama && downloadState.size))) {
@@ -1447,6 +1751,10 @@
   }
 
   async function requestReply(chat, modelId, focusStop = false) {
+    if (chat.agent) {
+      await requestAgentReply(chat, modelId, focusStop);
+      return;
+    }
     activeController = new AbortController();
     const isWarm = connection === "online" && Boolean(modelCatalog[modelId]?.loaded);
     modelActivity = { modelId, phase: isWarm ? "Generating…" : "Loading…" };
@@ -1617,9 +1925,242 @@
     }
   }
 
+  async function requestAgentReply(chat, modelId, focusStop = false) {
+    if (!agentSupported()) {
+      showToast("Agent mode needs the Avacadooh server");
+      return;
+    }
+    activeController = new AbortController();
+    const isWarm = connection === "online" && Boolean(modelCatalog[modelId]?.loaded);
+    modelActivity = { modelId, phase: isWarm ? "Thinking…" : "Loading…" };
+    renderModelStatus();
+    chat.updatedAt = Date.now();
+    saveState();
+
+    const assistantMsg = {
+      role: "assistant",
+      model: modelId,
+      content: "",
+      stats: "",
+      agent: true,
+      agentSteps: 0,
+      agentReason: "",
+      agentItems: [],
+    };
+    const responseTurn = document.createElement("div");
+    responseTurn.className = "turn assistant agent-turn";
+    const activity = document.createElement("div");
+    activity.className = "agent-activity hidden";
+    const prose = document.createElement("div");
+    prose.className = "assistant-prose";
+    responseTurn.append(activity, prose);
+    renderResponse(responseTurn, chat, assistantMsg, true);
+    for (const button of els.messages.querySelectorAll(".repeat-reply")) button.remove();
+    els.messages.append(responseTurn);
+    renderSidebar();
+    scrollToBottom();
+
+    const apiMessages = [];
+    if (state.systemPrompt.trim()) {
+      apiMessages.push({ role: "system", content: state.systemPrompt.trim() });
+    }
+    for (const m of chat.messages) {
+      if (m.role === "assistant" && latestReplyNeedsRetry(m)) continue;
+      const entry = { role: m.role, content: m.content };
+      if (Array.isArray(m.images) && m.images.length > 0 && modelId === MODEL_4B) {
+        entry.images = m.images;
+      }
+      apiMessages.push(entry);
+    }
+
+    setStreamingUI(true);
+    if (focusStop) els.stopBtn.focus({ preventScroll: true });
+    const label = modelLabel(modelId);
+    els.perfStats.textContent = isWarm ? "Thinking…" : `Loading ${label}…`;
+
+    let renderFrame = 0;
+    const updateResponse = (streaming) => {
+      const follow = isNearLatest();
+      renderResponse(responseTurn, chat, assistantMsg, streaming);
+      if (follow) scrollToBottom();
+      else updateJumpLatest();
+    };
+    const scheduleRender = () => {
+      if (renderFrame) return;
+      renderFrame = requestAnimationFrame(() => {
+        renderFrame = 0;
+        updateResponse(true);
+      });
+    };
+    const setPhase = (text) => {
+      if (modelActivity && modelActivity.phase === text) return;
+      if (modelActivity) modelActivity.phase = text;
+      els.perfStats.textContent = text;
+      renderModelStatus();
+    };
+    const updateActivity = () => {
+      const follow = isNearLatest();
+      renderAgentActivity(activity, assistantMsg);
+      if (follow) scrollToBottom();
+      else updateJumpLatest();
+    };
+
+    let sawDone = false;
+    let doneEvent = null;
+    try {
+      if (detectedBackend.mode === "ollama") {
+        await unloadOtherModel(modelId);
+      }
+      const payload = {
+        model: modelId,
+        messages: apiMessages,
+        options: {
+          num_ctx: state.numCtx || 2048,
+          num_thread: 4,
+        },
+      };
+      const res = await fetch(`${getApiBase()}/api/agent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: activeController.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(errData.error || `Request failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const consumeLine = (line) => {
+        if (!line.trim()) return;
+        const event = JSON.parse(line);
+        switch (event.type) {
+          case "start":
+            assistantMsg.agentSteps = event.max_steps || 0;
+            setPhase("Thinking…");
+            break;
+          case "assistant":
+            if (event.content) {
+              assistantMsg.content += event.content;
+              setPhase("Generating…");
+              scheduleRender();
+            }
+            break;
+          case "tool_call":
+            assistantMsg.agentItems.push({
+              kind: "tool",
+              id: event.id,
+              name: event.name,
+              arguments: event.arguments,
+              status: "running",
+              result: "",
+              truncated: false,
+            });
+            setPhase(`Running ${event.name}…`);
+            updateActivity();
+            break;
+          case "permission_request":
+            assistantMsg.agentItems.push({
+              kind: "permission",
+              id: event.id,
+              tool: event.tool,
+              arguments: event.arguments,
+              status: "pending",
+            });
+            setPhase("Waiting for approval…");
+            updateActivity();
+            break;
+          case "tool_result": {
+            const tool = assistantMsg.agentItems.find((item) =>
+              item.kind === "tool" && item.id === event.id);
+            if (tool) {
+              tool.status = event.ok ? "ok" : "failed";
+              tool.result = event.result || "";
+              tool.truncated = Boolean(event.truncated);
+            }
+            setPhase("Thinking…");
+            updateActivity();
+            break;
+          }
+          case "done":
+            sawDone = true;
+            doneEvent = event;
+            assistantMsg.agentSteps = event.steps || assistantMsg.agentSteps;
+            assistantMsg.agentReason = event.reason || "";
+            for (const item of assistantMsg.agentItems) {
+              if (item.kind === "permission" && item.status === "pending") item.status = "expired";
+            }
+            updateActivity();
+            break;
+          case "error":
+            throw new Error(event.message || "Agent run failed");
+          default:
+            break;
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        lines.forEach(consumeLine);
+      }
+      consumeLine(buffer + decoder.decode());
+
+      if (!sawDone) throw new Error("Agent stream ended before the run finished.");
+      if (doneEvent?.stats?.tokens_per_second) {
+        const rate = Number(doneEvent.stats.tokens_per_second);
+        if (Number.isFinite(rate)) assistantMsg.stats = `${rate.toFixed(1)} tok/s`;
+      }
+      if (!assistantMsg.content.trim() && assistantMsg.agentItems.length === 0) {
+        throw new Error(`${label} returned no text.`);
+      }
+      els.perfStats.textContent = "";
+    } catch (err) {
+      if (err.name === "AbortError") {
+        assistantMsg.stopped = true;
+        els.perfStats.textContent = "Stopped";
+      } else {
+        assistantMsg.error = responseErrorMessage(err.message, modelId);
+        els.perfStats.textContent = "Response failed";
+      }
+      for (const item of assistantMsg.agentItems) {
+        if (item.kind === "permission" && item.status === "pending") item.status = "cancelled";
+      }
+      updateActivity();
+    } finally {
+      cancelAnimationFrame(renderFrame);
+      const stopHadFocus = document.activeElement === els.stopBtn;
+      activeController = null;
+      modelActivity = null;
+      setStreamingUI(false);
+      renderModelStatus();
+      if (stopHadFocus && !window.matchMedia("(pointer: coarse)").matches) {
+        els.promptInput.focus({ preventScroll: true });
+      }
+      chat.messages.push(assistantMsg);
+      chat.updatedAt = Date.now();
+      saveState();
+      updateResponse(false);
+      renderSidebar();
+      checkHealth();
+    }
+  }
+
   async function handleFiles(files) {
     if (activeController) return;
     const chat = getActiveChat();
+    if (chat.agent) {
+      showToast("Agent mode does not support images yet");
+      return;
+    }
     const attachments = pendingImages;
     const images = [...files].filter((file) => /^image\/(png|jpeg|webp|gif)$/.test(file.type));
     if (!images.length) {
@@ -1665,8 +2206,9 @@
       return;
     }
     const chat = state.chats.find((entry) => !entry.messages.length &&
-      !entry.pinned && !entry.customTitle && entry.model === current.model)
-      || createChat(current.model || DEFAULT_MODEL);
+      !entry.pinned && !entry.customTitle && entry.model === current.model &&
+      Boolean(entry.agent) === Boolean(current.agent))
+      || createChat(current.model || DEFAULT_MODEL, Boolean(current.agent));
     if (!state.chats.includes(chat)) state.chats.push(chat);
     els.historySearch.value = "";
     openChat(chat);
@@ -1859,6 +2401,19 @@
     saveState();
     checkHealth();
     showToast(state.serverUrl ? `Server: ${state.serverUrl}` : "Server: Local");
+  });
+
+  els.agentToggleBtn.addEventListener("click", () => setAgentMode(!getActiveChat().agent));
+  els.workspaceSaveBtn.addEventListener("click", saveWorkspace);
+  els.workspaceInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveWorkspace();
+    }
+  });
+  els.permissionPills.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-mode]");
+    if (button) setPermissionMode(button.dataset.mode);
   });
 
   els.attachBtn.addEventListener("click", () => els.imageInput.click());

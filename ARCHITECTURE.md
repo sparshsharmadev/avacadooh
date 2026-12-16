@@ -1,6 +1,6 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (version `2.0.0`, updated through Phase 4).
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 5).
 It records what is implemented, not a design for future work.
 
 ## What the app is
@@ -43,7 +43,7 @@ local models (GGUF)
 | `native/avacadooh.iss` | Windows Inno Setup installer |
 | `native/check_model_flow.py` | End-to-end release smoke test of the packaged binary |
 | `static/index.html` | Chat page markup |
-| `static/app.js` | Chat UI logic (state, streaming, attachments, themes) |
+| `static/app.js` | Chat UI logic (state, streaming, attachments, themes, agent mode, workspace/permission controls) |
 | `static/model-client.js` | Pull/load helpers used by both pages |
 | `static/browser-ai.js` | WebGPU/WebLLM fallback that runs models in the browser |
 | `static/models.html`, `static/models.js` | Model browser/download page |
@@ -131,8 +131,8 @@ hosted page and Android app can reach a LAN server.
   failures end the run with an `error` event.
 - Event lines are JSON with `type`: `start`, `assistant`, `tool_call`,
   `permission_request`, `tool_result`, `done` (with `reason` + `stats`), or
-  `error`. The event stream is NDJSON like `/api/chat`. The UI does not consume
-  `/api/agent` yet.
+  `error`. The event stream is NDJSON like `/api/chat`; `static/app.js` consumes
+  it when agent mode is enabled for a chat.
 
 ### Workspace and file tools (`src/workspace.rs`, `src/file_tools.rs`)
 
@@ -236,6 +236,19 @@ Both pages are plain HTML/CSS/JS with no build step. Scripts are loaded in order
   "Think harder" switches to the largest installed model.
 - **Markdown**: small hand-written renderer (code fences, tables, headings, lists,
   quotes, bold/italic/code), all text HTML-escaped.
+- **Agent mode**: the composer Agent toggle is stored per chat (`agent: true`).
+  Agent chats POST the same history to `/api/agent` instead of `/api/chat`, then
+  read NDJSON events. Assistant text streams into the normal prose area; tool
+  calls appear as in-turn cards with arguments, status, and collapsible output;
+  permission requests become Allow/Deny cards that POST
+  `/api/permissions/respond`. Events and results are persisted on the assistant
+  message (`agentItems`) so cards survive reload/export. Images are disabled in
+  agent mode for now.
+- **Workspace and permissions UI**: the Settings popover exposes a server-side
+  workspace path input (POST `/api/workspace`, reflected by `/api/health`), plus
+  read/ask/allow permission pills (POST `/api/permissions`). The active
+  workspace basename is shown next to the Agent toggle. Agent controls are
+  disabled when the detected backend is plain Ollama or the browser fallback.
 
 ### Models page (`models.js`)
 
@@ -272,15 +285,16 @@ server URL field.
 
 ## Current limitations relevant to the harness
 
-- Tool calling exists only in `/api/agent`. The UI has no agent mode and does not
-  read `/api/agent` events yet; workspaces are only set through the API, env var,
-  or CLI (no picker). Normal `/api/chat` validation still accepts only `system`,
-  `user`, and `assistant`.
-- File and terminal tools need a selected workspace. `run_command` runs with the
-  user's full privileges, so permission modes are the safety layer. Approval is
-  backend-only for now (no UI button), there is no per-tool "always allow", and
-  the permission API is not authenticated. On timeout only the direct shell child
-  is killed; processes it spawned may survive.
+- Tool calling exists only in `/api/agent` and is only usable through the
+  Avacadooh backend, not plain Ollama or the browser fallback. Normal `/api/chat`
+  validation still accepts only `system`, `user`, and `assistant`.
+- File and terminal tools need a selected workspace. The UI workspace picker is a
+  server-side path input, not a native folder browser. `run_command` runs with the
+  user's full privileges, so permission modes are the safety layer. There is no
+  per-tool "always allow", and the permission API is not authenticated. Pending
+  approvals are live-only (not restored after reload). On timeout only the direct
+  shell child is killed; processes it spawned may survive.
+- Agent mode does not accept image attachments yet.
 - File tools use blocking `std::fs` calls inside async handlers; fine for small
   local files, but large directory walks still run on a Tokio worker thread.
 - Normal `/api/chat` streaming is a raw NDJSON passthrough; the UI parses only
