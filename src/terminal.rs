@@ -80,6 +80,10 @@ impl Tool for RunCommandTool {
         "Run a non-interactive shell command in the workspace and return its exit code, stdout, and stderr. stdin is closed, so do not run interactive programs. Default timeout is 30 seconds (maximum 120)."
     }
 
+    fn requires_permission(&self) -> bool {
+        true
+    }
+
     fn parameters(&self) -> Value {
         json!({
             "type": "object",

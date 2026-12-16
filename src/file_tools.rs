@@ -617,6 +617,10 @@ impl Tool for WriteFileTool {
         "Create or overwrite a text file inside the workspace. Parent folders are created automatically."
     }
 
+    fn requires_permission(&self) -> bool {
+        true
+    }
+
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
@@ -684,6 +688,10 @@ impl Tool for EditFileTool {
 
     fn description(&self) -> &'static str {
         "Replace one exact piece of text in a workspace file. old_string must match exactly once, so include enough surrounding text to make it unique."
+    }
+
+    fn requires_permission(&self) -> bool {
+        true
     }
 
     fn parameters(&self) -> Value {

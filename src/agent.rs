@@ -8,12 +8,15 @@
 //! handler turns that channel into a streaming response.
 
 use std::convert::Infallible;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+
+use crate::permissions::{PermissionBroker, PermissionMode, REQUEST_TIMEOUT_SECS};
 
 pub const DEFAULT_MAX_STEPS: u32 = 8;
 pub const MAX_ALLOWED_STEPS: u32 = 16;
@@ -27,9 +30,10 @@ const MAX_MODEL_TEXT_BYTES: usize = 1_000_000;
 const AGENT_SYSTEM_PROMPT: &str = "\
 You are Avacadooh's local coding agent. You can call the provided tools.
 Use a tool when it gives you real information instead of guessing. If a tool
-call fails, read the error and try a different approach. When you have enough
-information, answer the user in plain text. Never claim you ran a tool that you
-did not call.";
+call fails, read the error and try a different approach. Some tools need the
+user's approval; if a tool is denied, do not retry it automatically. When you
+have enough information, answer the user in plain text. Never claim you ran a
+tool that you did not call.";
 
 /// One message in the agent conversation. This mirrors Ollama's message shape,
 /// including the fields used for tool calls and tool results.
@@ -122,6 +126,13 @@ pub enum AgentEvent {
         name: String,
         arguments: Value,
     },
+    /// Sent when a dangerous tool needs the user's approval before it runs.
+    PermissionRequest {
+        step: u32,
+        id: String,
+        tool: String,
+        arguments: Value,
+    },
     ToolResult {
         step: u32,
         id: String,
@@ -156,6 +167,11 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &'static str;
     /// JSON schema for the arguments, sent to the model in `tools`.
     fn parameters(&self) -> Value;
+    /// Whether this tool can change files or run commands. The agent asks the
+    /// permission broker before calling a tool that returns true.
+    fn requires_permission(&self) -> bool {
+        false
+    }
     /// Return text on success, or a message the model can read and retry from.
     async fn execute(&self, arguments: Value) -> Result<String, String>;
 }
@@ -209,6 +225,11 @@ impl ToolRegistry {
     fn names(&self) -> Vec<&'static str> {
         self.tools.iter().map(|tool| tool.name()).collect()
     }
+
+    fn requires_permission(&self, name: &str) -> bool {
+        self.get(name)
+            .is_some_and(|tool| tool.requires_permission())
+    }
 }
 
 struct CurrentTimeTool;
@@ -243,6 +264,72 @@ enum RunFailure {
     Fatal(String),
 }
 
+/// Why a tool needed permission but did not get it.
+enum PermissionFailure {
+    Disconnected,
+    Denied(String),
+}
+
+/// Check the permission mode and, in `ask` mode, wait for the user's answer.
+async fn authorize_tool(
+    tools: &ToolRegistry,
+    permissions: &PermissionBroker,
+    name: &str,
+    arguments: &Value,
+    step: u32,
+    tx: &mpsc::Sender<Result<Vec<u8>, Infallible>>,
+) -> Result<(), PermissionFailure> {
+    if !tools.requires_permission(name) {
+        return Ok(());
+    }
+
+    match permissions.mode().await {
+        PermissionMode::Allow => Ok(()),
+        PermissionMode::ReadOnly => Err(PermissionFailure::Denied(format!(
+            "Tool '{name}' is blocked by the current permission mode (read-only)."
+        ))),
+        PermissionMode::Ask => {
+            let (id, receiver) = permissions.request();
+            if !send_event(
+                tx,
+                &AgentEvent::PermissionRequest {
+                    step,
+                    id: id.clone(),
+                    tool: name.to_string(),
+                    arguments: arguments.clone(),
+                },
+            )
+            .await
+            {
+                permissions.cancel(&id);
+                return Err(PermissionFailure::Disconnected);
+            }
+
+            let approved = tokio::select! {
+                result = receiver => result.unwrap_or(false),
+                _ = tokio::time::sleep(Duration::from_secs(REQUEST_TIMEOUT_SECS)) => {
+                    permissions.cancel(&id);
+                    return Err(PermissionFailure::Denied(format!(
+                        "Permission request timed out after {REQUEST_TIMEOUT_SECS}s; '{name}' was not run."
+                    )));
+                }
+                _ = tx.closed() => {
+                    permissions.cancel(&id);
+                    return Err(PermissionFailure::Disconnected);
+                }
+            };
+
+            if approved {
+                Ok(())
+            } else {
+                Err(PermissionFailure::Denied(format!(
+                    "Permission denied for tool '{name}'. The user did not approve this action."
+                )))
+            }
+        }
+    }
+}
+
 /// Run the agent loop until the model answers, hits `max_steps`, or fails.
 pub async fn run_agent(
     client: reqwest::Client,
@@ -251,6 +338,7 @@ pub async fn run_agent(
     messages: Vec<AgentMessage>,
     options: Value,
     tools: ToolRegistry,
+    permissions: Arc<PermissionBroker>,
     max_steps: u32,
     tx: mpsc::Sender<Result<Vec<u8>, Infallible>>,
 ) {
@@ -337,8 +425,20 @@ pub async fn run_agent(
                 return;
             }
 
-            let (ok, raw_result) =
-                execute_tool(&tools, &name, &call.function.arguments).await;
+            let (ok, raw_result) = match authorize_tool(
+                &tools,
+                &permissions,
+                &name,
+                &call.function.arguments,
+                step,
+                &tx,
+            )
+            .await
+            {
+                Ok(()) => execute_tool(&tools, &name, &call.function.arguments).await,
+                Err(PermissionFailure::Disconnected) => return,
+                Err(PermissionFailure::Denied(message)) => (false, message),
+            };
             let (result, truncated) = truncate_output(raw_result);
             let tool_name = history_tool_name(&name);
             if !send_event(

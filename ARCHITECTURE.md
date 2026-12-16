@@ -1,6 +1,6 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (version `2.0.0`, updated through Phase 3).
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 4).
 It records what is implemented, not a design for future work.
 
 ## What the app is
@@ -36,6 +36,7 @@ local models (GGUF)
 | `src/workspace.rs` | Workspace path resolution and path-jail rules |
 | `src/file_tools.rs` | Jailed file tools (`read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`) |
 | `src/terminal.rs` | `run_command` terminal tool (workspace cwd, timeout, closed stdin, output caps) |
+| `src/permissions.rs` | Permission modes, pending approval requests, oneshot replies |
 | `src/ollama.rs` | First-run Ollama install/start/stop manager |
 | `src/hardware.rs` | Rust wrapper over the C++ hardware probe + compute settings |
 | `native/hardware.cpp` | Reads RAM/VRAM (Linux `/proc`, Windows `GlobalMemoryStatusEx`/DXGI) |
@@ -54,30 +55,35 @@ local models (GGUF)
 
 ## Backend (Rust)
 
-### Startup (`src/main.rs:893`)
+### Startup (`src/main.rs:962`)
 
-- Reads `HOST`/`PORT`/`OLLAMA_HOST`/`AVACADOOH_WORKSPACE` and
-  `--host`/`--port`/`--no-open`/`--workspace`.
+- Reads `HOST`/`PORT`/`OLLAMA_HOST`/`AVACADOOH_WORKSPACE`/`AVACADOOH_PERMISSIONS`
+  and `--host`/`--port`/`--no-open`/`--workspace`/`--permissions`.
 - Builds a Tokio multi-thread runtime manually (needed because the desktop event
   loop is not async).
 - Binds `host:port`. If the port is busy it first checks whether an Avacadooh with
   the same version already answers `/api/health`; if so it just opens a window and
   exits. Otherwise it tries `port+1 .. port+10`.
 - Canonicalizes `--workspace`/`AVACADOOH_WORKSPACE` if given (exits with an error
-  when the folder is invalid).
-- Creates `AppState { client, ollama_base, setup, compute, workspace }` where
-  `workspace` is `Arc<RwLock<Option<PathBuf>>>`.
+  when the folder is invalid), and parses the permission mode (default `ask`,
+  invalid values exit with an error).
+- Creates `AppState { client, ollama_base, setup, compute, workspace, permissions }`
+  where `workspace` is `Arc<RwLock<Option<PathBuf>>>` and `permissions` is an
+  `Arc<PermissionBroker>`.
 
-### Routes (`build_router`, `src/main.rs:738`)
+### Routes (`build_router`, `src/main.rs:791`)
 
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/`, `/models`, `/models.html` | Embedded HTML |
 | GET | `/app.js`, `/models.js`, `/model-client.js`, `/browser-ai.js`, `/styles.css` | Embedded assets, `no-cache` |
 | GET | `/avacadooh-neuron.png`, `/favicon.png`, `/favicon.ico` | Embedded images |
-| GET | `/api/health` | Reachability, model list, loaded models, hardware, setup status, workspace |
+| GET | `/api/health` | Reachability, model list, loaded models, hardware, setup status, workspace, permission mode |
 | GET | `/api/workspace` | Current workspace path (`null` when none selected) |
 | POST | `/api/workspace` | Select a folder (`{ "path": "..." }`); empty/null clears it |
+| GET | `/api/permissions` | Current permission mode |
+| POST | `/api/permissions` | Set mode (`{ "mode": "read-only" \| "ask" \| "allow" }`) |
+| POST | `/api/permissions/respond` | Answer a pending request (`{ "id": "...", "approved": true/false }`) |
 | POST | `/api/unload` | Unload one model, or all when body is empty |
 | POST | `/api/load` | Preload a model (`keep_alive: 5m`) after unloading others |
 | POST | `/api/pull` | Proxy Ollama model download, streamed |
@@ -115,14 +121,18 @@ hosted page and Android app can reach a LAN server.
   tool calls are returned, the assistant message is appended to history, each
   tool runs, and a `{role:"tool", content, tool_name}` message is appended.
   The loop repeats until the model answers without tool calls or hits max steps.
+- Tools can opt into permission checks by returning `true` from
+  `Tool::requires_permission` (`write_file`, `edit_file`, `run_command`).
+  Read-only tools run directly.
 - Bad tool calls never crash the loop: unknown tools, invalid arguments (not a
   JSON object, unparseable string) and tool errors become `ok: false` tool
   results the model can read and retry from. Tool output is truncated at 16,000
   characters (marked with `[output truncated]`). Malformed Ollama JSON or HTTP
   failures end the run with an `error` event.
 - Event lines are JSON with `type`: `start`, `assistant`, `tool_call`,
-  `tool_result`, `done` (with `reason` + `stats`), or `error`. The event stream
-  is NDJSON like `/api/chat`. The UI does not consume `/api/agent` yet.
+  `permission_request`, `tool_result`, `done` (with `reason` + `stats`), or
+  `error`. The event stream is NDJSON like `/api/chat`. The UI does not consume
+  `/api/agent` yet.
 
 ### Workspace and file tools (`src/workspace.rs`, `src/file_tools.rs`)
 
@@ -145,6 +155,21 @@ hosted page and Android app can reach a LAN server.
   entries, 200 glob/grep results, directory walks capped at 20,000 entries and
   depth 32.
 
+### Permissions (`src/permissions.rs`)
+
+- Modes: `read-only` blocks dangerous tools, `ask` (default) waits for approval per
+  call, `allow` runs them without asking. Set at startup with
+  `--permissions`/`AVACADOOH_PERMISSIONS` or at runtime through `/api/permissions`.
+- In `ask` mode the agent emits
+  `{type:"permission_request", step, id, tool, arguments}` and waits up to 120
+  seconds on a oneshot channel. `POST /api/permissions/respond` with the id and
+  `approved` resolves it. Denial and timeout become an `ok: false` tool result; a
+  client disconnect stops the run and cancels the pending id. Pending ids are
+  removed and cannot be reused.
+- This is an accidental-action guard, not authentication: any client that can
+  reach the server (CORS is `*`) can change the mode or answer requests. There is
+  no per-tool "remember" yet.
+
 ### Terminal tool (`src/terminal.rs`)
 
 - `run_command({ command, cwd?, timeout_secs? })` runs one shell command through
@@ -158,8 +183,8 @@ hosted page and Android app can reach a LAN server.
   is killed and any output already printed is still returned. Output capture is
   capped at 64 KB per stream and 12,000 characters overall; the result reports
   `exit_code`, `stdout`, and `stderr` (or `timed_out: true`).
-- Selecting a workspace is currently the only switch that enables commands; there
-  is no permission prompt yet (Phase 4).
+- Commands, `write_file`, and `edit_file` are permission-gated (see above).
+  Selecting a workspace enables them, but `ask` mode still requires an approval.
 
 ### Automatic Ollama setup (`src/ollama.rs`)
 
@@ -235,9 +260,10 @@ server URL field.
 
 - `cargo run --release --features desktop` builds the desktop app; plain
   `cargo run --release` serves the browser UI.
-- `cargo test` runs 30 tests: option/validation logic, agent-loop unit tests,
-  workspace path-jail, file-tool and terminal unit tests, and end-to-end tests
-  against a mock Ollama server built from a raw `TcpListener` (no HTTP crate).
+- `cargo test` runs 38 tests: option/validation logic, agent-loop unit tests,
+  workspace path-jail, file-tool, terminal, and permission unit tests, plus
+  end-to-end tests against a mock Ollama server built from a raw `TcpListener`
+  (no HTTP crate).
 - CI (`release.yml`) builds Linux (needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`)
   and Windows bundles, runs `cargo test`, then `native/check_model_flow.py`, which
   installs Ollama into a temp dir, pulls `qwen2.5:0.5b`, and completes one chat.
@@ -251,9 +277,10 @@ server URL field.
   or CLI (no picker). Normal `/api/chat` validation still accepts only `system`,
   `user`, and `assistant`.
 - File and terminal tools need a selected workspace. `run_command` runs with the
-  user's full privileges: there is no permission prompt, approval flow, or
-  allow/deny list yet. On timeout only the direct shell child is killed;
-  processes it spawned may survive.
+  user's full privileges, so permission modes are the safety layer. Approval is
+  backend-only for now (no UI button), there is no per-tool "always allow", and
+  the permission API is not authenticated. On timeout only the direct shell child
+  is killed; processes it spawned may survive.
 - File tools use blocking `std::fs` calls inside async handlers; fine for small
   local files, but large directory walks still run on a Tokio worker thread.
 - Normal `/api/chat` streaming is a raw NDJSON passthrough; the UI parses only

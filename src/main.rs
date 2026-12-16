@@ -32,11 +32,13 @@ mod agent;
 mod file_tools;
 mod hardware;
 mod ollama;
+mod permissions;
 mod terminal;
 mod workspace;
 use agent::{AgentRequest, ToolRegistry};
 use hardware::{Compute, HardwareInfo};
 use ollama::OllamaSetup;
+use permissions::{PermissionBroker, PermissionMode};
 
 const APP_NAME: &str = "Avacadooh";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -77,6 +79,8 @@ struct AppState {
     compute: Compute,
     /// Folder selected for file tools; `None` disables them.
     workspace: Arc<RwLock<Option<PathBuf>>>,
+    /// Permission mode plus requests waiting for an answer.
+    permissions: Arc<PermissionBroker>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +112,17 @@ struct PullRequest {
 #[derive(Debug, Deserialize)]
 struct WorkspaceRequest {
     path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PermissionModeRequest {
+    mode: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PermissionDecisionRequest {
+    id: String,
+    approved: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -451,6 +466,7 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "setup_in_progress": setup_in_progress,
         "managed_ollama": state.setup.is_some(),
         "workspace": workspace,
+        "permission_mode": state.permissions.mode().await.as_str(),
     }))
 }
 
@@ -481,6 +497,41 @@ async fn set_workspace_handler(
             workspace_json(Some(&root)).into_response()
         }
         Err(err) => json_error(StatusCode::BAD_REQUEST, err),
+    }
+}
+
+async fn get_permissions_handler(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "mode": state.permissions.mode().await.as_str() }))
+}
+
+async fn set_permissions_handler(
+    State(state): State<AppState>,
+    Json(req): Json<PermissionModeRequest>,
+) -> Response {
+    match PermissionMode::parse(&req.mode) {
+        Ok(mode) => {
+            state.permissions.set_mode(mode).await;
+            Json(json!({ "mode": mode.as_str() })).into_response()
+        }
+        Err(err) => json_error(StatusCode::BAD_REQUEST, err),
+    }
+}
+
+async fn permission_decision_handler(
+    State(state): State<AppState>,
+    Json(req): Json<PermissionDecisionRequest>,
+) -> Response {
+    let id = req.id.trim();
+    if id.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "The permission request 'id' is empty.");
+    }
+    if state.permissions.resolve(id, req.approved) {
+        Json(json!({ "resolved": id, "approved": req.approved })).into_response()
+    } else {
+        json_error(
+            StatusCode::NOT_FOUND,
+            format!("No pending permission request with id '{id}'."),
+        )
     }
 }
 
@@ -684,6 +735,7 @@ async fn agent_handler(
         req.messages,
         options,
         tools,
+        state.permissions.clone(),
         max_steps,
         tx,
     ));
@@ -758,6 +810,14 @@ fn build_router(state: AppState) -> Router {
             "/api/workspace",
             get(get_workspace_handler).post(set_workspace_handler),
         )
+        .route(
+            "/api/permissions",
+            get(get_permissions_handler).post(set_permissions_handler),
+        )
+        .route(
+            "/api/permissions/respond",
+            post(permission_decision_handler),
+        )
         .route("/api/unload", post(unload_handler))
         .route("/api/pull", post(pull_handler))
         .route("/api/load", post(load_handler))
@@ -773,7 +833,7 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn parse_args() -> (String, u16, bool, Option<String>) {
+fn parse_args() -> (String, u16, bool, Option<String>, Option<String>) {
     let mut host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut port: u16 = env::var("PORT")
         .ok()
@@ -783,6 +843,9 @@ fn parse_args() -> (String, u16, bool, Option<String>) {
     let mut workspace = env::var("AVACADOOH_WORKSPACE")
         .ok()
         .filter(|path| !path.trim().is_empty());
+    let mut permission_mode = env::var("AVACADOOH_PERMISSIONS")
+        .ok()
+        .filter(|mode| !mode.trim().is_empty());
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -807,10 +870,15 @@ fn parse_args() -> (String, u16, bool, Option<String>) {
                     workspace = Some(val);
                 }
             }
+            "--permissions" => {
+                if let Some(val) = args.next() {
+                    permission_mode = Some(val);
+                }
+            }
             _ => {}
         }
     }
-    (host, port, no_open, workspace)
+    (host, port, no_open, workspace, permission_mode)
 }
 
 #[cfg(not(feature = "desktop"))]
@@ -892,7 +960,17 @@ fn run_desktop_window(url: &str) {
 }
 
 fn main() {
-    let (host, port, no_open, workspace_arg) = parse_args();
+    let (host, port, no_open, workspace_arg, permission_mode_arg) = parse_args();
+    let permission_mode = match permission_mode_arg {
+        Some(raw) => match PermissionMode::parse(&raw) {
+            Ok(mode) => mode,
+            Err(err) => {
+                eprintln!("Permission error: {err}");
+                std::process::exit(1);
+            }
+        },
+        None => PermissionMode::Ask,
+    };
     let workspace = match workspace_arg {
         Some(path) => match workspace::canonical_root(&path) {
             Ok(root) => Some(root),
@@ -992,6 +1070,7 @@ fn main() {
         setup: setup.clone(),
         compute: Compute::from_environment(),
         workspace: Arc::new(RwLock::new(workspace)),
+        permissions: Arc::new(PermissionBroker::new(permission_mode)),
     };
     let app = build_router(state);
 
@@ -1198,6 +1277,7 @@ mod tests {
             setup: None,
             compute: Compute::default(),
             workspace: Arc::new(RwLock::new(None)),
+            permissions: Arc::new(PermissionBroker::new(PermissionMode::Ask)),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1309,6 +1389,83 @@ mod tests {
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str(line).expect("agent event should be JSON"))
             .collect()
+    }
+
+    /// Run the terminal model through `/api/agent`, optionally answering the
+    /// first permission request. Returns every event, including the final one.
+    async fn run_terminal_agent(
+        client: &reqwest::Client,
+        app_addr: SocketAddr,
+        workspace: &std::path::Path,
+        mode: &str,
+        decision: Option<bool>,
+    ) -> Vec<Value> {
+        use tokio_stream::StreamExt;
+
+        let selected = client
+            .post(format!("http://{app_addr}/api/workspace"))
+            .json(&json!({ "path": workspace }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(selected.status(), 200);
+        let mode_response = client
+            .post(format!("http://{app_addr}/api/permissions"))
+            .json(&json!({ "mode": mode }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mode_response.status(), 200);
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "terminal-model",
+                "messages": [{"role": "user", "content": "run a command"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+
+        let mut stream = Box::pin(response.bytes_stream());
+        let mut buffer = String::new();
+        let mut events = Vec::new();
+        let mut finished = false;
+        while !finished {
+            let chunk = match stream.next().await {
+                Some(Ok(chunk)) => chunk,
+                _ => break,
+            };
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(position) = buffer.find('\n') {
+                let line: String = buffer.drain(..=position).collect();
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let event: Value =
+                    serde_json::from_str(line).expect("agent event should be JSON");
+                if event["type"] == "permission_request"
+                    && let Some(approved) = decision
+                {
+                    let id = event["id"].as_str().unwrap().to_string();
+                    let answered = client
+                        .post(format!("http://{app_addr}/api/permissions/respond"))
+                        .json(&json!({ "id": id, "approved": approved }))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(answered.status(), 200);
+                }
+                if event["type"] == "done" {
+                    finished = true;
+                }
+                events.push(event);
+            }
+        }
+        assert!(finished, "agent stream should end with a done event");
+        events
     }
 
     #[tokio::test]
@@ -1509,6 +1666,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(select.status(), 200);
+        let mode = client
+            .post(format!("http://{app_addr}/api/permissions"))
+            .json(&json!({ "mode": "allow" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mode.status(), 200);
 
         let response = client
             .post(format!("http://{app_addr}/api/agent"))
@@ -1536,6 +1700,151 @@ mod tests {
         assert!(requests.iter().any(|request| {
             request.contains("\"name\":\"run_command\"") && request.contains("terminal-ok")
         }));
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn permission_modes_are_reported_and_validated() {
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let initial: Value = client
+            .get(format!("http://{app_addr}/api/permissions"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial["mode"], "ask");
+
+        let health: Value = client
+            .get(format!("http://{app_addr}/api/health"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["permission_mode"], "ask");
+
+        let changed: Value = client
+            .post(format!("http://{app_addr}/api/permissions"))
+            .json(&json!({ "mode": "allow" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(changed["mode"], "allow");
+
+        let bad = client
+            .post(format!("http://{app_addr}/api/permissions"))
+            .json(&json!({ "mode": "everything" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), 400);
+
+        let unknown = client
+            .post(format!("http://{app_addr}/api/permissions/respond"))
+            .json(&json!({ "id": "perm_missing", "approved": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unknown.status(), 404);
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn terminal_permission_approval_runs_the_command() {
+        let workspace = tempfile::tempdir().unwrap();
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let events =
+            run_terminal_agent(&client, app_addr, workspace.path(), "ask", Some(true)).await;
+        let request = events
+            .iter()
+            .find(|event| event["type"] == "permission_request")
+            .expect("ask mode should emit a permission request");
+        assert_eq!(request["tool"], "run_command");
+        assert!(request["arguments"]["command"]
+            .as_str()
+            .unwrap()
+            .contains("terminal-ok"));
+
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["ok"], true);
+        assert!(tool_result["result"].as_str().unwrap().contains("terminal-ok"));
+        assert_eq!(events.last().unwrap()["reason"], "stop");
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn terminal_permission_denial_blocks_the_command() {
+        let workspace = tempfile::tempdir().unwrap();
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let events =
+            run_terminal_agent(&client, app_addr, workspace.path(), "ask", Some(false)).await;
+        assert!(
+            events
+                .iter()
+                .any(|event| event["type"] == "permission_request")
+        );
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["ok"], false);
+        let result = tool_result["result"].as_str().unwrap();
+        assert!(result.contains("Permission denied"));
+        assert!(!result.contains("exit_code: 0"));
+        assert_eq!(events.last().unwrap()["reason"], "stop");
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn read_only_mode_blocks_terminal_without_asking() {
+        let workspace = tempfile::tempdir().unwrap();
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let events =
+            run_terminal_agent(&client, app_addr, workspace.path(), "read-only", None).await;
+        assert!(
+            !events
+                .iter()
+                .any(|event| event["type"] == "permission_request")
+        );
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["ok"], false);
+        assert!(tool_result["result"]
+            .as_str()
+            .unwrap()
+            .contains("read-only"));
+        assert_eq!(events.last().unwrap()["reason"], "stop");
 
         app_task.abort();
         ollama_task.abort();
