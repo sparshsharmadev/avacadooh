@@ -29,6 +29,7 @@ use tokio::sync::RwLock;
 use tokio_stream::wrappers::ReceiverStream;
 
 mod agent;
+mod context;
 mod file_tools;
 mod hardware;
 mod ollama;
@@ -722,7 +723,17 @@ async fn agent_handler(
 
     let options = build_tuned_options(req.options.as_ref(), state.compute);
     let workspace = state.workspace.read().await.clone();
-    let tools = ToolRegistry::for_workspace(workspace);
+    let tools = ToolRegistry::for_workspace(workspace.clone());
+    let context_tokens = context::context_tokens_from_options(&options);
+    let agents_limit = context::agents_md_char_limit(context_tokens, tools.definition_tokens());
+    let project_instructions =
+        match context::load_workspace_instructions(workspace.as_deref(), agents_limit) {
+            Ok(instructions) => instructions,
+            Err(err) => {
+                eprintln!("AGENTS.md ignored: {err}");
+                None
+            }
+        };
 
     // The loop runs in its own task and writes events into this channel. If the
     // browser disconnects, the receiver is dropped and sends start failing, so
@@ -737,6 +748,7 @@ async fn agent_handler(
         tools,
         state.permissions.clone(),
         max_steps,
+        project_instructions,
         tx,
     ));
 
@@ -1517,6 +1529,54 @@ mod tests {
             request.contains("\"role\":\"tool\"")
                 && request.contains("\"tool_name\":\"current_time\"")
                 && request.contains("unix_seconds")
+        }));
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn agent_loads_workspace_agents_md_into_the_system_prompt() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(
+            workspace.path().join("AGENTS.md"),
+            "PROJECT_RULE_123: always run the tests before answering.\n",
+        )
+        .unwrap();
+        let (ollama_addr, seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let selected = client
+            .post(format!("http://{app_addr}/api/workspace"))
+            .json(&json!({ "path": workspace.path() }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(selected.status(), 200);
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "tool-model",
+                "messages": [
+                    {"role": "system", "content": "Keep answers short."},
+                    {"role": "user", "content": "what time is it?"}
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let events = parse_events(&response.text().await.unwrap());
+        assert_eq!(events.last().unwrap()["type"], "done");
+
+        let requests = seen_requests.lock().unwrap().clone();
+        assert!(requests.iter().any(|request| {
+            request.starts_with("POST /api/chat ")
+                && request.contains("PROJECT_RULE_123")
+                && request.contains("# User system instructions")
+                && request.contains("Keep answers short.")
         }));
 
         app_task.abort();

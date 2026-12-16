@@ -16,13 +16,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::context::{self, ProjectInstructions};
 use crate::permissions::{PermissionBroker, PermissionMode, REQUEST_TIMEOUT_SECS};
 
 pub const DEFAULT_MAX_STEPS: u32 = 8;
 pub const MAX_ALLOWED_STEPS: u32 = 16;
 
-/// Tool output larger than this is cut before it goes back to the model.
-const MAX_TOOL_OUTPUT_CHARS: usize = 16_000;
 /// Hard stop for runaway model text so history cannot grow forever.
 const MAX_MODEL_TEXT_BYTES: usize = 1_000_000;
 
@@ -199,6 +198,11 @@ impl ToolRegistry {
         registry
     }
 
+    /// Approximate tokens used by the tool schemas in a request.
+    pub fn definition_tokens(&self) -> usize {
+        context::estimate_json_tokens(&json!(self.definitions()))
+    }
+
     fn definitions(&self) -> Vec<Value> {
         self.tools
             .iter()
@@ -340,13 +344,16 @@ pub async fn run_agent(
     tools: ToolRegistry,
     permissions: Arc<PermissionBroker>,
     max_steps: u32,
+    project_instructions: Option<ProjectInstructions>,
     tx: mpsc::Sender<Result<Vec<u8>, Infallible>>,
 ) {
-    let mut history = messages;
-    if !history.iter().any(|message| message.role == "system") {
-        history.insert(0, AgentMessage::text("system", AGENT_SYSTEM_PROMPT));
-    }
+    let context_tokens = context::context_tokens_from_options(&options);
+    let tool_output_chars = context::tool_output_char_limit(context_tokens);
     let definitions = tools.definitions();
+    let tool_tokens = context::estimate_json_tokens(&json!(definitions));
+    let message_budget = context::available_message_tokens(context_tokens, tool_tokens);
+    let mut history = prepare_history(messages, project_instructions.as_ref());
+    context::trim_history_to_budget(&mut history, message_budget);
 
     if !send_event(
         &tx,
@@ -362,6 +369,7 @@ pub async fn run_agent(
 
     let mut last_stats = None;
     for step in 0..max_steps {
+        context::trim_history_to_budget(&mut history, message_budget);
         let outcome = match model_turn(
             &client,
             &base,
@@ -439,7 +447,7 @@ pub async fn run_agent(
                 Err(PermissionFailure::Disconnected) => return,
                 Err(PermissionFailure::Denied(message)) => (false, message),
             };
-            let (result, truncated) = truncate_output(raw_result);
+            let (result, truncated) = truncate_output(raw_result, tool_output_chars);
             let tool_name = history_tool_name(&name);
             if !send_event(
                 &tx,
@@ -695,12 +703,39 @@ fn normalize_arguments(arguments: &Value) -> Result<Value, String> {
     }
 }
 
-fn truncate_output(text: String) -> (String, bool) {
-    if text.chars().count() <= MAX_TOOL_OUTPUT_CHARS {
+fn truncate_output(text: String, max_chars: usize) -> (String, bool) {
+    if text.chars().count() <= max_chars {
         return (text, false);
     }
-    let kept: String = text.chars().take(MAX_TOOL_OUTPUT_CHARS).collect();
+    let kept: String = text.chars().take(max_chars).collect();
     (format!("{kept}\n\n[output truncated]"), true)
+}
+
+/// Combine the built-in agent rules, workspace AGENTS.md, and any system prompt
+/// supplied by the UI into a single leading system message.
+fn prepare_history(
+    mut history: Vec<AgentMessage>,
+    project_instructions: Option<&ProjectInstructions>,
+) -> Vec<AgentMessage> {
+    let mut system_prompt = AGENT_SYSTEM_PROMPT.to_string();
+    if let Some(instructions) = project_instructions {
+        system_prompt.push_str(&instructions.prompt_block());
+    }
+
+    if let Some(existing) = history
+        .iter_mut()
+        .find(|message| message.role == "system")
+    {
+        let user_prompt = existing.content.trim();
+        existing.content = if user_prompt.is_empty() {
+            system_prompt
+        } else {
+            format!("{system_prompt}\n\n# User system instructions\n{user_prompt}")
+        };
+    } else {
+        history.insert(0, AgentMessage::text("system", system_prompt));
+    }
+    history
 }
 
 fn history_tool_name(name: &str) -> String {
@@ -744,15 +779,42 @@ mod tests {
 
     #[test]
     fn truncates_long_tool_output() {
+        let limit = 16_000;
         let short = "ok".to_string();
-        assert_eq!(truncate_output(short.clone()), (short, false));
+        assert_eq!(truncate_output(short.clone(), limit), (short, false));
 
-        let long = "é".repeat(MAX_TOOL_OUTPUT_CHARS + 10);
-        let (cut, truncated) = truncate_output(long);
+        let long = "é".repeat(limit + 10);
+        let (cut, truncated) = truncate_output(long, limit);
         assert!(truncated);
         assert!(cut.ends_with("[output truncated]"));
         // The kept text uses whole characters, not bytes.
-        assert_eq!(cut.chars().filter(|c| *c == 'é').count(), MAX_TOOL_OUTPUT_CHARS);
+        assert_eq!(cut.chars().filter(|c| *c == 'é').count(), limit);
+    }
+
+    #[test]
+    fn tool_schemas_fit_a_small_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = ToolRegistry::for_workspace(Some(dir.path().to_path_buf()));
+        let tokens = context::estimate_json_tokens(&json!(tools.definitions()));
+        assert!(tokens < 1_500, "tool schemas use {tokens} estimated tokens");
+    }
+
+    #[test]
+    fn merges_project_and_user_system_prompts() {
+        let instructions = ProjectInstructions {
+            content: "Use tabs, not spaces.".to_string(),
+            truncated: false,
+        };
+        let history = prepare_history(
+            vec![AgentMessage::text("system", "You are terse.")],
+            Some(&instructions),
+        );
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].role, "system");
+        assert!(history[0].content.contains("local coding agent"));
+        assert!(history[0].content.contains("Use tabs, not spaces."));
+        assert!(history[0].content.contains("# User system instructions"));
+        assert!(history[0].content.contains("You are terse."));
     }
 
     #[tokio::test]

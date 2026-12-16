@@ -1,6 +1,6 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (version `2.0.0`, updated through Phase 5).
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 6).
 It records what is implemented, not a design for future work.
 
 ## What the app is
@@ -33,6 +33,7 @@ local models (GGUF)
 |---|---|
 | `src/main.rs` | HTTP server, routes, Ollama proxy, hardware JSON, desktop window, tests |
 | `src/agent.rs` | Tool-calling agent loop, `Tool` trait/registry, structured NDJSON events |
+| `src/context.rs` | `AGENTS.md` loading, system-prompt merge helpers, token budgeting and history trimming |
 | `src/workspace.rs` | Workspace path resolution and path-jail rules |
 | `src/file_tools.rs` | Jailed file tools (`read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`) |
 | `src/terminal.rs` | `run_command` terminal tool (workspace cwd, timeout, closed stdin, output caps) |
@@ -124,15 +125,39 @@ hosted page and Android app can reach a LAN server.
 - Tools can opt into permission checks by returning `true` from
   `Tool::requires_permission` (`write_file`, `edit_file`, `run_command`).
   Read-only tools run directly.
+- The leading system prompt always contains the built-in agent rules, the
+  workspace `AGENTS.md` block when present, and any system prompt supplied by
+  the UI (in that order).
+- Before every model turn, history is fitted to the `num_ctx` budget. The budget
+  subtracts an estimate for tool schemas and an answer reserve. Old user turns
+  are dropped first, oversized non-user content is shortened, then the oldest
+  assistant/tool exchanges inside the latest turn are removed together so tool
+  messages never become orphaned. A single huge latest prompt is trimmed last.
 - Bad tool calls never crash the loop: unknown tools, invalid arguments (not a
   JSON object, unparseable string) and tool errors become `ok: false` tool
-  results the model can read and retry from. Tool output is truncated at 16,000
-  characters (marked with `[output truncated]`). Malformed Ollama JSON or HTTP
-  failures end the run with an `error` event.
+  results the model can read and retry from. Tool output is capped from the
+  `num_ctx` budget (at most 16,000 characters, marked with `[output truncated]`).
+  Malformed Ollama JSON or HTTP failures end the run with an `error` event.
 - Event lines are JSON with `type`: `start`, `assistant`, `tool_call`,
   `permission_request`, `tool_result`, `done` (with `reason` + `stats`), or
   `error`. The event stream is NDJSON like `/api/chat`; `static/app.js` consumes
   it when agent mode is enabled for a chat.
+
+### Context and project instructions (`src/context.rs`)
+
+- The workspace root's `AGENTS.md` is read through `workspace::resolve`, so the
+  same path jail blocks symlinks that escape the workspace. Missing file means no
+  extra instructions; read errors are logged and the run continues.
+- Files are read up to 64 KB and the prompt block is capped dynamically from
+  `num_ctx` and the tool-schema size (hard maximum 6,000 characters). Truncation
+  is marked in the prompt.
+- `AGENTS.md` is appended to the built-in agent rules under a
+  `# Project instructions (AGENTS.md)` heading. A UI system prompt is appended
+  after it under `# User system instructions`.
+- Token counts are deliberately rough (`~4 chars/token`, plus 1,024 tokens per
+  image) because tokenizers differ between local models. Tool output is also
+  capped relative to `num_ctx` (about 2 characters per context token, clamped to
+  2,000–16,000 characters).
 
 ### Workspace and file tools (`src/workspace.rs`, `src/file_tools.rs`)
 
@@ -273,7 +298,7 @@ server URL field.
 
 - `cargo run --release --features desktop` builds the desktop app; plain
   `cargo run --release` serves the browser UI.
-- `cargo test` runs 38 tests: option/validation logic, agent-loop unit tests,
+- `cargo test` runs 47 tests: option/validation logic, agent-loop unit tests,
   workspace path-jail, file-tool, terminal, and permission unit tests, plus
   end-to-end tests against a mock Ollama server built from a raw `TcpListener`
   (no HTTP crate).
@@ -295,6 +320,11 @@ server URL field.
   approvals are live-only (not restored after reload). On timeout only the direct
   shell child is killed; processes it spawned may survive.
 - Agent mode does not accept image attachments yet.
+- `AGENTS.md` is loaded only from the workspace root; nested/subdirectory
+  instruction files are not discovered. Context management is heuristic trimming,
+  not model-generated summarization, and the token estimate can under- or
+  over-count for a specific tokenizer. Very small contexts may truncate project
+  instructions aggressively.
 - File tools use blocking `std::fs` calls inside async handlers; fine for small
   local files, but large directory walks still run on a Tokio worker thread.
 - Normal `/api/chat` streaming is a raw NDJSON passthrough; the UI parses only
