@@ -177,7 +177,8 @@ impl ToolRegistry {
     pub fn for_workspace(workspace: Option<std::path::PathBuf>) -> Self {
         let mut registry = Self::builtin();
         if let Some(root) = workspace {
-            registry.tools.extend(crate::file_tools::tools(root));
+            registry.tools.extend(crate::file_tools::tools(root.clone()));
+            registry.tools.push(crate::terminal::tool(root));
         }
         registry
     }

@@ -1,6 +1,6 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (version `2.0.0`, updated through Phase 2).
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 3).
 It records what is implemented, not a design for future work.
 
 ## What the app is
@@ -35,6 +35,7 @@ local models (GGUF)
 | `src/agent.rs` | Tool-calling agent loop, `Tool` trait/registry, structured NDJSON events |
 | `src/workspace.rs` | Workspace path resolution and path-jail rules |
 | `src/file_tools.rs` | Jailed file tools (`read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`) |
+| `src/terminal.rs` | `run_command` terminal tool (workspace cwd, timeout, closed stdin, output caps) |
 | `src/ollama.rs` | First-run Ollama install/start/stop manager |
 | `src/hardware.rs` | Rust wrapper over the C++ hardware probe + compute settings |
 | `native/hardware.cpp` | Reads RAM/VRAM (Linux `/proc`, Windows `GlobalMemoryStatusEx`/DXGI) |
@@ -106,9 +107,9 @@ hosted page and Android app can reach a LAN server.
   `max_steps` defaults to 8 and is clamped to 1..16.
 - Tools implement the async `Tool` trait (`name`, `description`, `parameters`
   JSON schema, `execute`). `ToolRegistry::builtin()` exposes `current_time`;
-  `ToolRegistry::for_workspace(...)` adds the six file tools only when a
-  workspace folder is selected. Tool definitions are sent in Ollama's `tools`
-  format.
+  `ToolRegistry::for_workspace(...)` adds the six file tools and `run_command`
+  only when a workspace folder is selected. Tool definitions are sent in Ollama's
+  `tools` format.
 - Each step calls Ollama `/api/chat` with `stream: true`, accumulates assistant
   text and `message.tool_calls`, and streams assistant text as it arrives. When
   tool calls are returned, the assistant message is appended to history, each
@@ -143,6 +144,22 @@ hosted page and Android app can reach a LAN server.
 - Limits: files up to 2 MB, tool output around 12,000 characters, 500 directory
   entries, 200 glob/grep results, directory walks capped at 20,000 entries and
   depth 32.
+
+### Terminal tool (`src/terminal.rs`)
+
+- `run_command({ command, cwd?, timeout_secs? })` runs one shell command through
+  `sh -c` on Unix and `cmd /C` on Windows. `cwd` is resolved through the same
+  workspace path jail (default is the workspace root).
+- Stdin is `/dev/null`, so interactive programs fail instead of hanging. Output
+  is forced plain (`NO_COLOR`, `CLICOLOR=0`, `PAGER=cat`, `GIT_PAGER=cat`,
+  `GIT_TERMINAL_PROMPT=0`), and the Windows desktop build spawns with
+  `CREATE_NO_WINDOW`.
+- Timeout defaults to 30 seconds and is capped at 120; on timeout the direct child
+  is killed and any output already printed is still returned. Output capture is
+  capped at 64 KB per stream and 12,000 characters overall; the result reports
+  `exit_code`, `stdout`, and `stderr` (or `timed_out: true`).
+- Selecting a workspace is currently the only switch that enables commands; there
+  is no permission prompt yet (Phase 4).
 
 ### Automatic Ollama setup (`src/ollama.rs`)
 
@@ -218,9 +235,9 @@ server URL field.
 
 - `cargo run --release --features desktop` builds the desktop app; plain
   `cargo run --release` serves the browser UI.
-- `cargo test` runs 23 tests: option/validation logic, agent-loop unit tests,
-  workspace path-jail and file-tool unit tests, and end-to-end tests against a mock
-  Ollama server built from a raw `TcpListener` (no HTTP crate).
+- `cargo test` runs 30 tests: option/validation logic, agent-loop unit tests,
+  workspace path-jail, file-tool and terminal unit tests, and end-to-end tests
+  against a mock Ollama server built from a raw `TcpListener` (no HTTP crate).
 - CI (`release.yml`) builds Linux (needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`)
   and Windows bundles, runs `cargo test`, then `native/check_model_flow.py`, which
   installs Ollama into a temp dir, pulls `qwen2.5:0.5b`, and completes one chat.
@@ -233,8 +250,10 @@ server URL field.
   read `/api/agent` events yet; workspaces are only set through the API, env var,
   or CLI (no picker). Normal `/api/chat` validation still accepts only `system`,
   `user`, and `assistant`.
-- File tools need a selected workspace and follow the path jail above. There is no
-  command execution, permission prompts, or approval flow yet.
+- File and terminal tools need a selected workspace. `run_command` runs with the
+  user's full privileges: there is no permission prompt, approval flow, or
+  allow/deny list yet. On timeout only the direct shell child is killed;
+  processes it spawned may survive.
 - File tools use blocking `std::fs` calls inside async handlers; fine for small
   local files, but large directory walks still run on a Tokio worker thread.
 - Normal `/api/chat` streaming is a raw NDJSON passthrough; the UI parses only

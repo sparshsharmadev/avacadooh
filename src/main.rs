@@ -32,6 +32,7 @@ mod agent;
 mod file_tools;
 mod hardware;
 mod ollama;
+mod terminal;
 mod workspace;
 use agent::{AgentRequest, ToolRegistry};
 use hardware::{Compute, HardwareInfo};
@@ -1145,6 +1146,14 @@ mod tests {
                                 json!({ "path": "hello.txt" }),
                                 "I read the file.",
                             )
+                        } else if req_text.contains("\"model\":\"terminal-model\"") {
+                            mock_agent_reply(
+                                "terminal-model",
+                                req_text.contains("\"role\":\"tool\""),
+                                "run_command",
+                                json!({ "command": "echo terminal-ok" }),
+                                "Command finished.",
+                            )
                         } else if req_text.contains("\"model\":\"loop-model\"") {
                             mock_agent_reply(
                                 "loop-model",
@@ -1481,6 +1490,52 @@ mod tests {
             .await
             .unwrap();
         assert!(cleared["workspace"].is_null());
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn workspace_enables_terminal_tool() {
+        let workspace = tempfile::tempdir().unwrap();
+        let (ollama_addr, seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let select = client
+            .post(format!("http://{app_addr}/api/workspace"))
+            .json(&json!({ "path": workspace.path() }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(select.status(), 200);
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "terminal-model",
+                "messages": [{"role": "user", "content": "run a command"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let events = parse_events(&response.text().await.unwrap());
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["name"], "run_command");
+        assert_eq!(tool_result["ok"], true);
+        let result = tool_result["result"].as_str().unwrap();
+        assert!(result.contains("exit_code: 0"));
+        assert!(result.contains("terminal-ok"));
+        assert_eq!(events.last().unwrap()["reason"], "stop");
+
+        let requests = seen_requests.lock().unwrap().clone();
+        assert!(requests.iter().any(|request| {
+            request.contains("\"name\":\"run_command\"") && request.contains("terminal-ok")
+        }));
 
         app_task.abort();
         ollama_task.abort();
