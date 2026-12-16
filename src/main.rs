@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
+    convert::Infallible,
     env,
     net::SocketAddr,
     sync::Arc,
@@ -25,9 +26,12 @@ use std::process::Command;
 #[cfg(all(not(feature = "desktop"), not(target_os = "windows")))]
 use std::process::Stdio;
 use tokio::net::TcpListener;
+use tokio_stream::wrappers::ReceiverStream;
 
+mod agent;
 mod hardware;
 mod ollama;
+use agent::{AgentRequest, ToolRegistry};
 use hardware::{Compute, HardwareInfo};
 use ollama::OllamaSetup;
 
@@ -186,8 +190,8 @@ fn pretty_model_label(name: &str) -> String {
     clean.to_string()
 }
 
-fn validate_chat_request(req: &mut ChatRequest) -> Result<String, String> {
-    let selected_id = match req.model.as_deref() {
+fn resolve_model_id(model: Option<&str>) -> Result<String, String> {
+    let selected_id = match model {
         Some(id) if !id.trim().is_empty() => id.trim().to_string(),
         _ => FALLBACK_DEFAULT_MODEL.to_string(),
     };
@@ -195,6 +199,11 @@ fn validate_chat_request(req: &mut ChatRequest) -> Result<String, String> {
     if selected_id.len() > 160 || selected_id.chars().any(char::is_whitespace) {
         return Err(format!("Invalid model identifier '{selected_id}'."));
     }
+    Ok(selected_id)
+}
+
+fn validate_chat_request(req: &mut ChatRequest) -> Result<String, String> {
+    let selected_id = resolve_model_id(req.model.as_deref())?;
     req.model = Some(selected_id.clone());
 
     if req.messages.is_empty() {
@@ -594,6 +603,59 @@ async fn chat_handler(
     stream_ollama_ndjson(upstream)
 }
 
+async fn agent_handler(
+    State(state): State<AppState>,
+    Json(req): Json<AgentRequest>,
+) -> Response {
+    let model_id = match resolve_model_id(req.model.as_deref()) {
+        Ok(id) => id,
+        Err(err) => return json_error(StatusCode::BAD_REQUEST, err),
+    };
+    if let Err(err) = agent::validate_messages(&req.messages) {
+        return json_error(StatusCode::BAD_REQUEST, err);
+    }
+    let max_steps = req
+        .max_steps
+        .unwrap_or(agent::DEFAULT_MAX_STEPS)
+        .clamp(1, agent::MAX_ALLOWED_STEPS);
+
+    // Free RAM before the agent starts generating, same as normal chat.
+    unload_other_loaded_models(&state.client, &state.ollama_base, &model_id).await;
+
+    let options = build_tuned_options(req.options.as_ref(), state.compute);
+    let tools = ToolRegistry::builtin();
+
+    // The loop runs in its own task and writes events into this channel. If the
+    // browser disconnects, the receiver is dropped and sends start failing, so
+    // the loop stops after the current step.
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, Infallible>>(64);
+    tokio::spawn(agent::run_agent(
+        state.client.clone(),
+        state.ollama_base.clone(),
+        model_id,
+        req.messages,
+        options,
+        tools,
+        max_steps,
+        tx,
+    ));
+
+    let mut response = Response::new(Body::from_stream(ReceiverStream::new(rx)));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    response.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    response
+}
+
 async fn cors_middleware(req: Request, next: Next) -> Response {
     if req.method() == Method::OPTIONS {
         let mut resp = Response::new(Body::empty());
@@ -650,6 +712,10 @@ fn build_router(state: AppState) -> Router {
         .route(
             "/api/chat",
             post(chat_handler).layer(DefaultBodyLimit::max(MAX_CHAT_BODY_BYTES)),
+        )
+        .route(
+            "/api/agent",
+            post(agent_handler).layer(DefaultBodyLimit::max(MAX_CHAT_BODY_BYTES)),
         )
         .layer(middleware::from_fn(cors_middleware))
         .with_state(state)
@@ -899,6 +965,49 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    /// Fake Ollama turn: ask for a tool call first, then answer once the
+    /// conversation already contains a `tool` message.
+    fn mock_agent_reply(
+        model: &str,
+        has_tool_result: bool,
+        tool_name: &str,
+        arguments: Value,
+        final_text: &str,
+    ) -> String {
+        let done = json!({
+            "model": model,
+            "message": { "role": "assistant", "content": "" },
+            "done": true,
+            "eval_count": 5,
+            "eval_duration": 100000000,
+        });
+        let mut out = String::new();
+        if has_tool_result && !final_text.is_empty() {
+            let content = json!({
+                "model": model,
+                "message": { "role": "assistant", "content": final_text },
+                "done": false,
+            });
+            out.push_str(&content.to_string());
+            out.push('\n');
+        } else {
+            let call = json!({
+                "model": model,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{ "function": { "name": tool_name, "arguments": arguments } }],
+                },
+                "done": false,
+            });
+            out.push_str(&call.to_string());
+            out.push('\n');
+        }
+        out.push_str(&done.to_string());
+        out.push('\n');
+        out
+    }
+
     async fn spawn_mock_ollama() -> (SocketAddr, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -942,20 +1051,46 @@ mod tests {
                         );
                         let _ = stream.write_all(resp.as_bytes()).await;
                     } else if req_text.starts_with("POST /api/chat ") {
-                        let model = if req_text.contains("llama3.2:latest") {
-                            "llama3.2:latest"
-                        } else if req_text.contains("gemma3:4b-it-qat") {
-                            "gemma3:4b-it-qat"
+                        let body = if req_text.contains("\"model\":\"bad-tool-model\"") {
+                            mock_agent_reply(
+                                "bad-tool-model",
+                                req_text.contains("\"role\":\"tool\""),
+                                "does_not_exist",
+                                json!({ "x": 1 }),
+                                "Recovered from the bad tool.",
+                            )
+                        } else if req_text.contains("\"model\":\"tool-model\"") {
+                            mock_agent_reply(
+                                "tool-model",
+                                req_text.contains("\"role\":\"tool\""),
+                                "current_time",
+                                json!({}),
+                                "The tool result was received.",
+                            )
+                        } else if req_text.contains("\"model\":\"loop-model\"") {
+                            mock_agent_reply(
+                                "loop-model",
+                                false,
+                                "current_time",
+                                json!({}),
+                                "",
+                            )
                         } else {
-                            "gemma3:1b-it-qat"
+                            let model = if req_text.contains("llama3.2:latest") {
+                                "llama3.2:latest"
+                            } else if req_text.contains("gemma3:4b-it-qat") {
+                                "gemma3:4b-it-qat"
+                            } else {
+                                "gemma3:1b-it-qat"
+                            };
+                            let chunk1 = format!(
+                                "{{\"model\":\"{model}\",\"message\":{{\"role\":\"assistant\",\"content\":\"Hi from {model}\"}},\"done\":false}}\n"
+                            );
+                            let chunk2 = format!(
+                                "{{\"model\":\"{model}\",\"message\":{{\"role\":\"assistant\",\"content\":\"!\"}},\"done\":true,\"eval_count\":5,\"eval_duration\":100000000}}\n"
+                            );
+                            format!("{chunk1}{chunk2}")
                         };
-                        let chunk1 = format!(
-                            "{{\"model\":\"{model}\",\"message\":{{\"role\":\"assistant\",\"content\":\"Hi from {model}\"}},\"done\":false}}\n"
-                        );
-                        let chunk2 = format!(
-                            "{{\"model\":\"{model}\",\"message\":{{\"role\":\"assistant\",\"content\":\"!\"}},\"done\":true,\"eval_count\":5,\"eval_duration\":100000000}}\n"
-                        );
-                        let body = format!("{chunk1}{chunk2}");
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             body.len(),
@@ -1076,6 +1211,138 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unload_res["unloaded"][0], "gemma3:1b-it-qat");
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    fn parse_events(body: &str) -> Vec<Value> {
+        body.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).expect("agent event should be JSON"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn agent_runs_a_tool_then_answers() {
+        let (ollama_addr, seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "tool-model",
+                "messages": [{"role": "user", "content": "what time is it?"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+
+        let events = parse_events(&response.text().await.unwrap());
+        let types: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event["type"].as_str())
+            .collect();
+        assert!(types.contains(&"start"));
+        assert!(types.contains(&"tool_call"));
+        assert!(types.contains(&"tool_result"));
+        assert_eq!(types.last(), Some(&"done"));
+
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["name"], "current_time");
+        assert_eq!(tool_result["ok"], true);
+        assert!(tool_result["result"].as_str().unwrap().contains("unix_seconds"));
+
+        let done = events.last().unwrap();
+        assert_eq!(done["reason"], "stop");
+        assert_eq!(done["steps"], 2);
+        assert_eq!(done["stats"]["tokens_per_second"], 50.0);
+
+        // The second model turn must include the tool output in Ollama's format.
+        let requests = seen_requests.lock().unwrap().clone();
+        assert!(requests.iter().any(|request| {
+            request.starts_with("POST /api/chat ") && request.contains("\"tools\":[")
+        }));
+        assert!(requests.iter().any(|request| {
+            request.contains("\"role\":\"tool\"")
+                && request.contains("\"tool_name\":\"current_time\"")
+                && request.contains("unix_seconds")
+        }));
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn agent_reports_unknown_tools_to_the_model() {
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "bad-tool-model",
+                "messages": [{"role": "user", "content": "try a tool"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+
+        let events = parse_events(&response.text().await.unwrap());
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["ok"], false);
+        assert_eq!(tool_result["name"], "does_not_exist");
+        assert!(
+            tool_result["result"]
+                .as_str()
+                .unwrap()
+                .contains("Unknown tool 'does_not_exist'")
+        );
+        assert_eq!(events.last().unwrap()["reason"], "stop");
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn agent_stops_at_max_steps() {
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "loop-model",
+                "messages": [{"role": "user", "content": "loop forever"}],
+                "max_steps": 2
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+
+        let events = parse_events(&response.text().await.unwrap());
+        let tool_results = events
+            .iter()
+            .filter(|event| event["type"] == "tool_result")
+            .count();
+        assert_eq!(tool_results, 2);
+
+        let done = events.last().unwrap();
+        assert_eq!(done["type"], "done");
+        assert_eq!(done["reason"], "max_steps");
+        assert_eq!(done["steps"], 2);
 
         app_task.abort();
         ollama_task.abort();

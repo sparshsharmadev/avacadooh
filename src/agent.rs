@@ -1,0 +1,664 @@
+//! Agent loop: lets a local model call tools and see their results.
+//!
+//! Unlike `/api/chat` (a transparent proxy), the agent talks to Ollama itself.
+//! It needs structured `tool_calls` from the model, and it must append the
+//! tool results to the conversation before asking the model to continue.
+//!
+//! Events are written to an mpsc channel as newline-delimited JSON. The HTTP
+//! handler turns that channel into a streaming response.
+
+use std::convert::Infallible;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+pub const DEFAULT_MAX_STEPS: u32 = 8;
+pub const MAX_ALLOWED_STEPS: u32 = 16;
+
+/// Tool output larger than this is cut before it goes back to the model.
+const MAX_TOOL_OUTPUT_CHARS: usize = 16_000;
+/// Hard stop for runaway model text so history cannot grow forever.
+const MAX_MODEL_TEXT_BYTES: usize = 1_000_000;
+
+/// Kept short on purpose; the full agent prompt lands in a later phase.
+const AGENT_SYSTEM_PROMPT: &str = "\
+You are Avacadooh's local coding agent. You can call the provided tools.
+Use a tool when it gives you real information instead of guessing. If a tool
+call fails, read the error and try a different approach. When you have enough
+information, answer the user in plain text. Never claim you ran a tool that you
+did not call.";
+
+/// One message in the agent conversation. This mirrors Ollama's message shape,
+/// including the fields used for tool calls and tool results.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentMessage {
+    pub role: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+}
+
+impl AgentMessage {
+    fn text(role: &str, content: impl Into<String>) -> Self {
+        Self {
+            role: role.to_string(),
+            content: content.into(),
+            images: None,
+            tool_calls: None,
+            tool_name: None,
+        }
+    }
+}
+
+/// Ollama wraps every call as `{"function": {"name", "arguments"}}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ToolCall {
+    #[serde(default)]
+    pub function: ToolCallFunction,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    #[serde(default)]
+    pub name: String,
+    /// Usually a JSON object, but models sometimes send a JSON string.
+    #[serde(default)]
+    pub arguments: Value,
+}
+
+/// Request body for `POST /api/agent`.
+#[derive(Debug, Deserialize)]
+pub struct AgentRequest {
+    pub model: Option<String>,
+    pub messages: Vec<AgentMessage>,
+    pub options: Option<Value>,
+    pub max_steps: Option<u32>,
+}
+
+/// A tool message is only useful if it names the tool it belongs to.
+pub fn validate_messages(messages: &[AgentMessage]) -> Result<(), String> {
+    if messages.is_empty() {
+        return Err("'messages' must be a non-empty list.".to_string());
+    }
+    for (index, message) in messages.iter().enumerate() {
+        if !matches!(message.role.as_str(), "system" | "user" | "assistant" | "tool") {
+            return Err(format!(
+                "Invalid role '{}' at message index {index}.",
+                message.role
+            ));
+        }
+        if message.role == "tool"
+            && message.tool_name.as_deref().unwrap_or("").trim().is_empty()
+        {
+            return Err(format!("Tool message at index {index} needs a 'tool_name'."));
+        }
+    }
+    Ok(())
+}
+
+/// Events streamed to the UI. `type` is the discriminator on the wire.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentEvent {
+    Start {
+        model: String,
+        max_steps: u32,
+    },
+    Assistant {
+        step: u32,
+        content: String,
+    },
+    ToolCall {
+        step: u32,
+        id: String,
+        name: String,
+        arguments: Value,
+    },
+    ToolResult {
+        step: u32,
+        id: String,
+        name: String,
+        ok: bool,
+        result: String,
+        truncated: bool,
+    },
+    Done {
+        steps: u32,
+        reason: String,
+        stats: Option<AgentStats>,
+    },
+    Error {
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentStats {
+    pub eval_count: Option<u64>,
+    pub eval_duration_ns: Option<u64>,
+    pub prompt_eval_count: Option<u64>,
+    pub total_duration_ns: Option<u64>,
+    pub tokens_per_second: Option<f64>,
+}
+
+/// A capability the model can ask the agent to run.
+#[async_trait]
+pub trait Tool: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn description(&self) -> &'static str;
+    /// JSON schema for the arguments, sent to the model in `tools`.
+    fn parameters(&self) -> Value;
+    /// Return text on success, or a message the model can read and retry from.
+    async fn execute(&self, arguments: Value) -> Result<String, String>;
+}
+
+/// Holds the tools enabled for a request. A `Vec` is plenty for now.
+pub struct ToolRegistry {
+    tools: Vec<Box<dyn Tool>>,
+}
+
+impl ToolRegistry {
+    pub fn builtin() -> Self {
+        Self {
+            tools: vec![Box::new(CurrentTimeTool)],
+        }
+    }
+
+    fn definitions(&self) -> Vec<Value> {
+        self.tools
+            .iter()
+            .map(|tool| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": tool.name(),
+                        "description": tool.description(),
+                        "parameters": tool.parameters(),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn get(&self, name: &str) -> Option<&dyn Tool> {
+        self.tools
+            .iter()
+            .find(|tool| tool.name() == name)
+            .map(|tool| tool.as_ref())
+    }
+
+    fn names(&self) -> Vec<&'static str> {
+        self.tools.iter().map(|tool| tool.name()).collect()
+    }
+}
+
+struct CurrentTimeTool;
+
+#[async_trait]
+impl Tool for CurrentTimeTool {
+    fn name(&self) -> &'static str {
+        "current_time"
+    }
+
+    fn description(&self) -> &'static str {
+        "Get the current time as Unix seconds since 1970-01-01 UTC."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+
+    async fn execute(&self, _arguments: Value) -> Result<String, String> {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|err| format!("The system clock is before 1970: {err}"))?
+            .as_secs();
+        Ok(json!({ "unix_seconds": seconds }).to_string())
+    }
+}
+
+/// Why the loop stopped early instead of finishing normally.
+enum RunFailure {
+    /// The HTTP client went away, so nobody is listening for events.
+    Disconnected,
+    Fatal(String),
+}
+
+/// Run the agent loop until the model answers, hits `max_steps`, or fails.
+pub async fn run_agent(
+    client: reqwest::Client,
+    base: String,
+    model: String,
+    messages: Vec<AgentMessage>,
+    options: Value,
+    tools: ToolRegistry,
+    max_steps: u32,
+    tx: mpsc::Sender<Result<Vec<u8>, Infallible>>,
+) {
+    let mut history = messages;
+    if !history.iter().any(|message| message.role == "system") {
+        history.insert(0, AgentMessage::text("system", AGENT_SYSTEM_PROMPT));
+    }
+    let definitions = tools.definitions();
+
+    if !send_event(
+        &tx,
+        &AgentEvent::Start {
+            model: model.clone(),
+            max_steps,
+        },
+    )
+    .await
+    {
+        return;
+    }
+
+    let mut last_stats = None;
+    for step in 0..max_steps {
+        let outcome = match model_turn(
+            &client,
+            &base,
+            &model,
+            &history,
+            &definitions,
+            &options,
+            &tx,
+            step,
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(RunFailure::Disconnected) => return,
+            Err(RunFailure::Fatal(message)) => {
+                let _ = send_event(&tx, &AgentEvent::Error { message }).await;
+                return;
+            }
+        };
+        if outcome.stats.is_some() {
+            last_stats = outcome.stats.clone();
+        }
+
+        // No tool calls means the model is done; its text was already streamed.
+        if outcome.tool_calls.is_empty() {
+            let _ = send_event(
+                &tx,
+                &AgentEvent::Done {
+                    steps: step + 1,
+                    reason: outcome.done_reason.unwrap_or_else(|| "stop".to_string()),
+                    stats: last_stats,
+                },
+            )
+            .await;
+            return;
+        }
+
+        // The model needs to see its own calls before it can use the results.
+        history.push(AgentMessage {
+            role: "assistant".to_string(),
+            content: outcome.content,
+            images: None,
+            tool_calls: Some(outcome.tool_calls.clone()),
+            tool_name: None,
+        });
+
+        for (index, call) in outcome.tool_calls.iter().enumerate() {
+            let id = format!("call_{step}_{index}");
+            let name = call.function.name.trim().to_string();
+            if !send_event(
+                &tx,
+                &AgentEvent::ToolCall {
+                    step,
+                    id: id.clone(),
+                    name: name.clone(),
+                    arguments: call.function.arguments.clone(),
+                },
+            )
+            .await
+            {
+                return;
+            }
+
+            let (ok, raw_result) =
+                execute_tool(&tools, &name, &call.function.arguments).await;
+            let (result, truncated) = truncate_output(raw_result);
+            let tool_name = history_tool_name(&name);
+            if !send_event(
+                &tx,
+                &AgentEvent::ToolResult {
+                    step,
+                    id,
+                    name: tool_name.clone(),
+                    ok,
+                    result: result.clone(),
+                    truncated,
+                },
+            )
+            .await
+            {
+                return;
+            }
+
+            history.push(AgentMessage {
+                role: "tool".to_string(),
+                content: result,
+                images: None,
+                tool_calls: None,
+                tool_name: Some(tool_name),
+            });
+        }
+    }
+
+    let _ = send_event(
+        &tx,
+        &AgentEvent::Done {
+            steps: max_steps,
+            reason: "max_steps".to_string(),
+            stats: last_stats,
+        },
+    )
+    .await;
+}
+
+struct TurnOutcome {
+    content: String,
+    tool_calls: Vec<ToolCall>,
+    done_reason: Option<String>,
+    stats: Option<AgentStats>,
+}
+
+/// Ask Ollama for one turn, streaming assistant text to the client as it arrives.
+async fn model_turn(
+    client: &reqwest::Client,
+    base: &str,
+    model: &str,
+    messages: &[AgentMessage],
+    definitions: &[Value],
+    options: &Value,
+    tx: &mpsc::Sender<Result<Vec<u8>, Infallible>>,
+    step: u32,
+) -> Result<TurnOutcome, RunFailure> {
+    let mut payload = json!({
+        "model": model,
+        "messages": messages,
+        "stream": true,
+        "keep_alive": "5m",
+        "options": options,
+    });
+    if !definitions.is_empty() {
+        payload["tools"] = json!(definitions);
+    }
+
+    let mut response = client
+        .post(format!("{base}/api/chat"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|err| RunFailure::Fatal(format!("Could not reach Ollama at {base}: {err}")))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(RunFailure::Fatal(format!(
+            "Ollama error ({status}): {body}"
+        )));
+    }
+
+    let mut accumulator = TurnAccumulator::default();
+    let mut buffer = Vec::new();
+
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|err| RunFailure::Fatal(format!("Ollama stream failed: {err}")))?
+    {
+        buffer.extend_from_slice(&bytes);
+
+        // Ollama streams newline-delimited JSON; a chunk may end mid-line.
+        while let Some(position) = buffer.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=position).collect();
+            accumulator.feed_line(&line, step, tx).await?;
+        }
+    }
+    if !buffer.is_empty() {
+        accumulator.feed_line(&buffer, step, tx).await?;
+    }
+
+    Ok(TurnOutcome {
+        content: accumulator.content,
+        tool_calls: accumulator.tool_calls,
+        done_reason: accumulator.done_reason,
+        stats: accumulator.stats,
+    })
+}
+
+#[derive(Default)]
+struct TurnAccumulator {
+    content: String,
+    tool_calls: Vec<ToolCall>,
+    done_reason: Option<String>,
+    stats: Option<AgentStats>,
+}
+
+impl TurnAccumulator {
+    async fn feed_line(
+        &mut self,
+        line: &[u8],
+        step: u32,
+        tx: &mpsc::Sender<Result<Vec<u8>, Infallible>>,
+    ) -> Result<(), RunFailure> {
+        let text = std::str::from_utf8(line)
+            .map_err(|_| RunFailure::Fatal("Ollama sent invalid UTF-8.".to_string()))?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+
+        let chunk: OllamaChunk = serde_json::from_str(text).map_err(|err| {
+            RunFailure::Fatal(format!("Malformed JSON from Ollama: {err}"))
+        })?;
+
+        if let Some(error) = chunk.error {
+            return Err(RunFailure::Fatal(format!("Ollama error: {error}")));
+        }
+
+        // Read the fields we need before moving `message` out of the chunk.
+        let chunk_stats = chunk.done.then(|| AgentStats::from_chunk(&chunk));
+        let chunk_done_reason = chunk.done_reason.clone();
+
+        if let Some(message) = chunk.message {
+            if !message.content.is_empty() {
+                if self.content.len() + message.content.len() > MAX_MODEL_TEXT_BYTES {
+                    return Err(RunFailure::Fatal(
+                        "The model response was too large.".to_string(),
+                    ));
+                }
+                self.content.push_str(&message.content);
+                let event = AgentEvent::Assistant {
+                    step,
+                    content: message.content,
+                };
+                if !send_event(tx, &event).await {
+                    return Err(RunFailure::Disconnected);
+                }
+            }
+            self.tool_calls.extend(message.tool_calls);
+        }
+
+        if chunk.done {
+            self.done_reason = chunk_done_reason;
+            self.stats = chunk_stats;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaChunk {
+    #[serde(default)]
+    message: Option<OllamaMessage>,
+    #[serde(default)]
+    done: bool,
+    #[serde(default)]
+    done_reason: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    eval_count: Option<u64>,
+    #[serde(default)]
+    eval_duration: Option<u64>,
+    #[serde(default)]
+    prompt_eval_count: Option<u64>,
+    #[serde(default)]
+    total_duration: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaMessage {
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    tool_calls: Vec<ToolCall>,
+}
+
+impl AgentStats {
+    fn from_chunk(chunk: &OllamaChunk) -> Self {
+        let tokens_per_second = match (chunk.eval_count, chunk.eval_duration) {
+            (Some(count), Some(nanos)) if nanos > 0 => {
+                Some(count as f64 / (nanos as f64 / 1_000_000_000.0))
+            }
+            _ => None,
+        };
+        Self {
+            eval_count: chunk.eval_count,
+            eval_duration_ns: chunk.eval_duration,
+            prompt_eval_count: chunk.prompt_eval_count,
+            total_duration_ns: chunk.total_duration,
+            tokens_per_second,
+        }
+    }
+}
+
+/// Run one tool, converting every failure into text the model can react to.
+async fn execute_tool(tools: &ToolRegistry, name: &str, arguments: &Value) -> (bool, String) {
+    let Some(tool) = tools.get(name) else {
+        let available = tools.names().join(", ");
+        return (
+            false,
+            format!("Unknown tool '{name}'. Available tools: {available}."),
+        );
+    };
+
+    let arguments = match normalize_arguments(arguments) {
+        Ok(arguments) => arguments,
+        Err(message) => return (false, message),
+    };
+
+    match tool.execute(arguments).await {
+        Ok(output) => (true, output),
+        Err(message) => (false, format!("Tool '{name}' failed: {message}")),
+    }
+}
+
+fn normalize_arguments(arguments: &Value) -> Result<Value, String> {
+    match arguments {
+        Value::Null => Ok(json!({})),
+        Value::Object(_) => Ok(arguments.clone()),
+        Value::String(text) => {
+            let parsed: Value = serde_json::from_str(text)
+                .map_err(|err| format!("Tool arguments were not valid JSON: {err}"))?;
+            if parsed.is_object() {
+                Ok(parsed)
+            } else {
+                Err("Tool arguments must be a JSON object.".to_string())
+            }
+        }
+        _ => Err("Tool arguments must be a JSON object.".to_string()),
+    }
+}
+
+fn truncate_output(text: String) -> (String, bool) {
+    if text.chars().count() <= MAX_TOOL_OUTPUT_CHARS {
+        return (text, false);
+    }
+    let kept: String = text.chars().take(MAX_TOOL_OUTPUT_CHARS).collect();
+    (format!("{kept}\n\n[output truncated]"), true)
+}
+
+fn history_tool_name(name: &str) -> String {
+    if name.is_empty() {
+        "unknown_tool".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+async fn send_event(
+    tx: &mpsc::Sender<Result<Vec<u8>, Infallible>>,
+    event: &AgentEvent,
+) -> bool {
+    let mut line = match serde_json::to_vec(event) {
+        Ok(line) => line,
+        Err(_) => return false,
+    };
+    line.push(b'\n');
+    tx.send(Ok(line)).await.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_and_rejects_arguments() {
+        assert_eq!(normalize_arguments(&Value::Null).unwrap(), json!({}));
+        assert_eq!(
+            normalize_arguments(&json!({ "city": "Paris" })).unwrap(),
+            json!({ "city": "Paris" })
+        );
+        assert_eq!(
+            normalize_arguments(&json!("{\"city\":\"Paris\"}")).unwrap(),
+            json!({ "city": "Paris" })
+        );
+        assert!(normalize_arguments(&json!("not json")).is_err());
+        assert!(normalize_arguments(&json!([1, 2])).is_err());
+    }
+
+    #[test]
+    fn truncates_long_tool_output() {
+        let short = "ok".to_string();
+        assert_eq!(truncate_output(short.clone()), (short, false));
+
+        let long = "é".repeat(MAX_TOOL_OUTPUT_CHARS + 10);
+        let (cut, truncated) = truncate_output(long);
+        assert!(truncated);
+        assert!(cut.ends_with("[output truncated]"));
+        // The kept text uses whole characters, not bytes.
+        assert_eq!(cut.chars().filter(|c| *c == 'é').count(), MAX_TOOL_OUTPUT_CHARS);
+    }
+
+    #[tokio::test]
+    async fn unknown_tool_is_reported_as_a_result() {
+        let tools = ToolRegistry::builtin();
+        let (ok, message) = execute_tool(&tools, "missing_tool", &json!({})).await;
+        assert!(!ok);
+        assert!(message.contains("Unknown tool 'missing_tool'"));
+        assert!(message.contains("current_time"));
+    }
+
+    #[tokio::test]
+    async fn builtin_tool_returns_unix_time() {
+        let tools = ToolRegistry::builtin();
+        let (ok, output) = execute_tool(&tools, "current_time", &json!({})).await;
+        assert!(ok);
+        let parsed: Value = serde_json::from_str(&output).unwrap();
+        assert!(parsed["unix_seconds"].as_u64().unwrap() > 0);
+    }
+}

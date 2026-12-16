@@ -1,7 +1,7 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (commit `29e1bb5`, version `2.0.0`).
-It is a baseline for the planned coding-agent harness, not a design for future work.
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 1).
+It records what is implemented, not a design for future work.
 
 ## What the app is
 
@@ -32,6 +32,7 @@ local models (GGUF)
 | Path | Purpose |
 |---|---|
 | `src/main.rs` | HTTP server, routes, Ollama proxy, hardware JSON, desktop window, tests |
+| `src/agent.rs` | Tool-calling agent loop, `Tool` trait/registry, structured NDJSON events |
 | `src/ollama.rs` | First-run Ollama install/start/stop manager |
 | `src/hardware.rs` | Rust wrapper over the C++ hardware probe + compute settings |
 | `native/hardware.cpp` | Reads RAM/VRAM (Linux `/proc`, Windows `GlobalMemoryStatusEx`/DXGI) |
@@ -72,6 +73,7 @@ local models (GGUF)
 | POST | `/api/load` | Preload a model (`keep_alive: 5m`) after unloading others |
 | POST | `/api/pull` | Proxy Ollama model download, streamed |
 | POST | `/api/chat` | Proxy chat, streamed (body limit 25 MB for images) |
+| POST | `/api/agent` | Run the tool-calling agent loop, stream structured NDJSON events |
 
 CORS is wide open (`*`) with `Access-Control-Allow-Private-Network: true` so the
 hosted page and Android app can reach a LAN server.
@@ -88,6 +90,29 @@ hosted page and Android app can reach a LAN server.
   defaults to half the logical CPUs clamped to 1..8. `AVACADOOH_COMPUTE=cpu` forces
   `num_gpu: 0`; `AVACADOOH_NUM_THREADS` overrides thread count. User options win
   except for those two overrides.
+
+### Agent loop (`src/agent.rs`, `/api/agent`)
+
+- Request: `{ model?, messages, options?, max_steps? }`. Roles accepted:
+  `system`, `user`, `assistant`, `tool` (tool messages need `tool_name`).
+  `max_steps` defaults to 8 and is clamped to 1..16.
+- Tools implement the async `Tool` trait (`name`, `description`, `parameters`
+  JSON schema, `execute`). `ToolRegistry::builtin()` currently exposes one
+  read-only demo tool, `current_time`. Tool definitions are sent in Ollama's
+  `tools` format.
+- Each step calls Ollama `/api/chat` with `stream: true`, accumulates assistant
+  text and `message.tool_calls`, and streams assistant text as it arrives. When
+  tool calls are returned, the assistant message is appended to history, each
+  tool runs, and a `{role:"tool", content, tool_name}` message is appended.
+  The loop repeats until the model answers without tool calls or hits max steps.
+- Bad tool calls never crash the loop: unknown tools, invalid arguments (not a
+  JSON object, unparseable string) and tool errors become `ok: false` tool
+  results the model can read and retry from. Tool output is truncated at 16,000
+  characters (marked with `[output truncated]`). Malformed Ollama JSON or HTTP
+  failures end the run with an `error` event.
+- Event lines are JSON with `type`: `start`, `assistant`, `tool_call`,
+  `tool_result`, `done` (with `reason` + `stats`), or `error`. The event stream
+  is NDJSON like `/api/chat`. The UI does not consume `/api/agent` yet.
 
 ### Automatic Ollama setup (`src/ollama.rs`)
 
@@ -173,12 +198,13 @@ server URL field.
 
 ## Current limitations relevant to the harness
 
-- No tool calling anywhere: chat request validation only accepts the roles
-  `system`, `user`, and `assistant` (`src/main.rs:204`), and messages carry only
-  `content` and optional `images`.
+- Tool calling exists only in `/api/agent`, with the single builtin
+  `current_time` tool. Normal `/api/chat` validation still accepts only
+  `system`, `user`, and `assistant`. The UI has no agent mode and does not read
+  `/api/agent` events yet.
 - No workspace concept, file access, command execution, or permission model.
-- Streaming is a raw NDJSON passthrough; the UI parses only `message.content`,
-  `error`, and final `eval_*` metrics. There is no structured event channel.
+- Normal `/api/chat` streaming is a raw NDJSON passthrough; the UI parses only
+  `message.content`, `error`, and final `eval_*` metrics.
 - No server-side conversation storage; everything lives in browser `localStorage`.
 - No config file and no provider abstraction: Ollama is the only real backend
   (WebLLM is a browser fallback, not an HTTP provider).
