@@ -166,10 +166,20 @@ pub struct ToolRegistry {
 }
 
 impl ToolRegistry {
+    /// Tools that need no workspace: always-safe helpers only.
     pub fn builtin() -> Self {
         Self {
             tools: vec![Box::new(CurrentTimeTool)],
         }
+    }
+
+    /// File tools are enabled only when a workspace folder is selected.
+    pub fn for_workspace(workspace: Option<std::path::PathBuf>) -> Self {
+        let mut registry = Self::builtin();
+        if let Some(root) = workspace {
+            registry.tools.extend(crate::file_tools::tools(root));
+        }
+        registry
     }
 
     fn definitions(&self) -> Vec<Value> {

@@ -1,6 +1,6 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (version `2.0.0`, updated through Phase 1).
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 2).
 It records what is implemented, not a design for future work.
 
 ## What the app is
@@ -33,6 +33,8 @@ local models (GGUF)
 |---|---|
 | `src/main.rs` | HTTP server, routes, Ollama proxy, hardware JSON, desktop window, tests |
 | `src/agent.rs` | Tool-calling agent loop, `Tool` trait/registry, structured NDJSON events |
+| `src/workspace.rs` | Workspace path resolution and path-jail rules |
+| `src/file_tools.rs` | Jailed file tools (`read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`) |
 | `src/ollama.rs` | First-run Ollama install/start/stop manager |
 | `src/hardware.rs` | Rust wrapper over the C++ hardware probe + compute settings |
 | `native/hardware.cpp` | Reads RAM/VRAM (Linux `/proc`, Windows `GlobalMemoryStatusEx`/DXGI) |
@@ -51,24 +53,30 @@ local models (GGUF)
 
 ## Backend (Rust)
 
-### Startup (`src/main.rs:768`)
+### Startup (`src/main.rs:893`)
 
-- Reads `HOST`/`PORT`/`OLLAMA_HOST` and `--host`/`--port`/`--no-open`.
+- Reads `HOST`/`PORT`/`OLLAMA_HOST`/`AVACADOOH_WORKSPACE` and
+  `--host`/`--port`/`--no-open`/`--workspace`.
 - Builds a Tokio multi-thread runtime manually (needed because the desktop event
   loop is not async).
 - Binds `host:port`. If the port is busy it first checks whether an Avacadooh with
   the same version already answers `/api/health`; if so it just opens a window and
   exits. Otherwise it tries `port+1 .. port+10`.
-- Creates `AppState { client, ollama_base, setup, compute }`.
+- Canonicalizes `--workspace`/`AVACADOOH_WORKSPACE` if given (exits with an error
+  when the folder is invalid).
+- Creates `AppState { client, ollama_base, setup, compute, workspace }` where
+  `workspace` is `Arc<RwLock<Option<PathBuf>>>`.
 
-### Routes (`build_router`, `src/main.rs:629`)
+### Routes (`build_router`, `src/main.rs:738`)
 
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/`, `/models`, `/models.html` | Embedded HTML |
 | GET | `/app.js`, `/models.js`, `/model-client.js`, `/browser-ai.js`, `/styles.css` | Embedded assets, `no-cache` |
 | GET | `/avacadooh-neuron.png`, `/favicon.png`, `/favicon.ico` | Embedded images |
-| GET | `/api/health` | Reachability, model list, loaded models, hardware, setup status |
+| GET | `/api/health` | Reachability, model list, loaded models, hardware, setup status, workspace |
+| GET | `/api/workspace` | Current workspace path (`null` when none selected) |
+| POST | `/api/workspace` | Select a folder (`{ "path": "..." }`); empty/null clears it |
 | POST | `/api/unload` | Unload one model, or all when body is empty |
 | POST | `/api/load` | Preload a model (`keep_alive: 5m`) after unloading others |
 | POST | `/api/pull` | Proxy Ollama model download, streamed |
@@ -97,9 +105,10 @@ hosted page and Android app can reach a LAN server.
   `system`, `user`, `assistant`, `tool` (tool messages need `tool_name`).
   `max_steps` defaults to 8 and is clamped to 1..16.
 - Tools implement the async `Tool` trait (`name`, `description`, `parameters`
-  JSON schema, `execute`). `ToolRegistry::builtin()` currently exposes one
-  read-only demo tool, `current_time`. Tool definitions are sent in Ollama's
-  `tools` format.
+  JSON schema, `execute`). `ToolRegistry::builtin()` exposes `current_time`;
+  `ToolRegistry::for_workspace(...)` adds the six file tools only when a
+  workspace folder is selected. Tool definitions are sent in Ollama's `tools`
+  format.
 - Each step calls Ollama `/api/chat` with `stream: true`, accumulates assistant
   text and `message.tool_calls`, and streams assistant text as it arrives. When
   tool calls are returned, the assistant message is appended to history, each
@@ -113,6 +122,27 @@ hosted page and Android app can reach a LAN server.
 - Event lines are JSON with `type`: `start`, `assistant`, `tool_call`,
   `tool_result`, `done` (with `reason` + `stats`), or `error`. The event stream
   is NDJSON like `/api/chat`. The UI does not consume `/api/agent` yet.
+
+### Workspace and file tools (`src/workspace.rs`, `src/file_tools.rs`)
+
+- A workspace is one folder selected through `POST /api/workspace` (or at startup
+  with `--workspace` / `AVACADOOH_WORKSPACE`). It is stored in `AppState` and
+  reported by `GET /api/workspace` and `/api/health`. With no workspace, only
+  `current_time` is offered to the model.
+- `workspace::canonical_root` canonicalizes the selected folder. Every model path
+  goes through `workspace::resolve`, which rejects NUL bytes, absolute paths, and
+  `..` segments, then canonicalizes the target (or its deepest existing ancestor
+  for new files) and requires it to stay inside the root. This also rejects
+  symlinks that point outside the workspace.
+- File tools: `read_file` (numbered lines, `start_line`/`end_line`, default 400
+  lines, continuation note), `list_dir` (`/` folders, `@` symlinks), `glob`
+  (workspace-relative glob patterns, skips `.git` and symlinks), `grep` (regex,
+  `path` file or folder, optional `glob` filter, skips binary/large files),
+  `write_file` (creates parent folders, overwrites), `edit_file` (exact unique
+  replacement; errors on 0 or >1 matches).
+- Limits: files up to 2 MB, tool output around 12,000 characters, 500 directory
+  entries, 200 glob/grep results, directory walks capped at 20,000 entries and
+  depth 32.
 
 ### Automatic Ollama setup (`src/ollama.rs`)
 
@@ -136,7 +166,7 @@ hosted page and Android app can reach a LAN server.
 
 - `tao` window + `wry` webview, 1120x760, minimum 420x520, app icon from PNG.
 - The axum server runs on a background task; closing the window stops the managed
-  Ollama process and exits (`run_desktop_window`, `src/main.rs:717`).
+  Ollama process and exits (`run_desktop_window`, `src/main.rs:843`).
 - Linux needs GTK3 + WebKitGTK; Windows uses the installed WebView2 runtime.
 - Without the feature the binary just opens the system browser in `--app` mode.
 
@@ -188,7 +218,8 @@ server URL field.
 
 - `cargo run --release --features desktop` builds the desktop app; plain
   `cargo run --release` serves the browser UI.
-- `cargo test` runs two tests: option/validation logic and an end-to-end mock
+- `cargo test` runs 23 tests: option/validation logic, agent-loop unit tests,
+  workspace path-jail and file-tool unit tests, and end-to-end tests against a mock
   Ollama server built from a raw `TcpListener` (no HTTP crate).
 - CI (`release.yml`) builds Linux (needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`)
   and Windows bundles, runs `cargo test`, then `native/check_model_flow.py`, which
@@ -198,16 +229,19 @@ server URL field.
 
 ## Current limitations relevant to the harness
 
-- Tool calling exists only in `/api/agent`, with the single builtin
-  `current_time` tool. Normal `/api/chat` validation still accepts only
-  `system`, `user`, and `assistant`. The UI has no agent mode and does not read
-  `/api/agent` events yet.
-- No workspace concept, file access, command execution, or permission model.
+- Tool calling exists only in `/api/agent`. The UI has no agent mode and does not
+  read `/api/agent` events yet; workspaces are only set through the API, env var,
+  or CLI (no picker). Normal `/api/chat` validation still accepts only `system`,
+  `user`, and `assistant`.
+- File tools need a selected workspace and follow the path jail above. There is no
+  command execution, permission prompts, or approval flow yet.
+- File tools use blocking `std::fs` calls inside async handlers; fine for small
+  local files, but large directory walks still run on a Tokio worker thread.
 - Normal `/api/chat` streaming is a raw NDJSON passthrough; the UI parses only
   `message.content`, `error`, and final `eval_*` metrics.
 - No server-side conversation storage; everything lives in browser `localStorage`.
 - No config file and no provider abstraction: Ollama is the only real backend
   (WebLLM is a browser fallback, not an HTTP provider).
-- `src/main.rs` is ~1,080 lines and mixes routing, proxy logic, desktop startup,
+- `src/main.rs` is ~1,500 lines and mixes routing, proxy logic, desktop startup,
   and tests; new features will need modules.
 - No Docker/CI lint step, and no tests for the frontend.

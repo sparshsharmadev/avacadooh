@@ -16,21 +16,23 @@ use std::{
     convert::Infallible,
     env,
     net::SocketAddr,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-#[cfg(all(not(feature = "desktop"), target_os = "windows"))]
-use std::path::PathBuf;
 #[cfg(not(feature = "desktop"))]
 use std::process::Command;
 #[cfg(all(not(feature = "desktop"), not(target_os = "windows")))]
 use std::process::Stdio;
 use tokio::net::TcpListener;
+use tokio::sync::RwLock;
 use tokio_stream::wrappers::ReceiverStream;
 
 mod agent;
+mod file_tools;
 mod hardware;
 mod ollama;
+mod workspace;
 use agent::{AgentRequest, ToolRegistry};
 use hardware::{Compute, HardwareInfo};
 use ollama::OllamaSetup;
@@ -72,6 +74,8 @@ struct AppState {
     ollama_base: String,
     setup: Option<Arc<OllamaSetup>>,
     compute: Compute,
+    /// Folder selected for file tools; `None` disables them.
+    workspace: Arc<RwLock<Option<PathBuf>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,6 +102,11 @@ struct UnloadRequest {
 struct PullRequest {
     name: Option<String>,
     model: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceRequest {
+    path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -417,6 +426,12 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
     let hardware = HardwareInfo::sample();
     let system_ram_gb = hardware.ram_gb();
     let cpu_threads = HardwareInfo::logical_threads();
+    let workspace = state
+        .workspace
+        .read()
+        .await
+        .clone()
+        .map(|root| root.to_string_lossy().to_string());
 
     Json(json!({
         "app": APP_NAME,
@@ -434,7 +449,38 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "setup_status": setup_status,
         "setup_in_progress": setup_in_progress,
         "managed_ollama": state.setup.is_some(),
+        "workspace": workspace,
     }))
+}
+
+fn workspace_json(root: Option<&Path>) -> Json<Value> {
+    Json(json!({
+        "workspace": root.map(|path| path.to_string_lossy().to_string()),
+    }))
+}
+
+async fn get_workspace_handler(State(state): State<AppState>) -> Json<Value> {
+    let root = state.workspace.read().await.clone();
+    workspace_json(root.as_deref())
+}
+
+async fn set_workspace_handler(
+    State(state): State<AppState>,
+    Json(req): Json<WorkspaceRequest>,
+) -> Response {
+    let requested = req.path.unwrap_or_default();
+    let requested = requested.trim();
+    if requested.is_empty() {
+        *state.workspace.write().await = None;
+        return workspace_json(None).into_response();
+    }
+    match workspace::canonical_root(requested) {
+        Ok(root) => {
+            *state.workspace.write().await = Some(root.clone());
+            workspace_json(Some(&root)).into_response()
+        }
+        Err(err) => json_error(StatusCode::BAD_REQUEST, err),
+    }
 }
 
 async fn unload_handler(
@@ -623,7 +669,8 @@ async fn agent_handler(
     unload_other_loaded_models(&state.client, &state.ollama_base, &model_id).await;
 
     let options = build_tuned_options(req.options.as_ref(), state.compute);
-    let tools = ToolRegistry::builtin();
+    let workspace = state.workspace.read().await.clone();
+    let tools = ToolRegistry::for_workspace(workspace);
 
     // The loop runs in its own task and writes events into this channel. If the
     // browser disconnects, the receiver is dropped and sends start failing, so
@@ -706,6 +753,10 @@ fn build_router(state: AppState) -> Router {
         .route("/favicon.png", get(serve_favicon_png))
         .route("/favicon.ico", get(serve_favicon_ico))
         .route("/api/health", get(health_handler))
+        .route(
+            "/api/workspace",
+            get(get_workspace_handler).post(set_workspace_handler),
+        )
         .route("/api/unload", post(unload_handler))
         .route("/api/pull", post(pull_handler))
         .route("/api/load", post(load_handler))
@@ -721,13 +772,16 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn parse_args() -> (String, u16, bool) {
+fn parse_args() -> (String, u16, bool, Option<String>) {
     let mut host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut port: u16 = env::var("PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(7860);
     let mut no_open = env::var("AVACADOOH_NO_OPEN").is_ok();
+    let mut workspace = env::var("AVACADOOH_WORKSPACE")
+        .ok()
+        .filter(|path| !path.trim().is_empty());
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -747,10 +801,15 @@ fn parse_args() -> (String, u16, bool) {
             "--no-open" => {
                 no_open = true;
             }
+            "--workspace" => {
+                if let Some(val) = args.next() {
+                    workspace = Some(val);
+                }
+            }
             _ => {}
         }
     }
-    (host, port, no_open)
+    (host, port, no_open, workspace)
 }
 
 #[cfg(not(feature = "desktop"))]
@@ -832,7 +891,17 @@ fn run_desktop_window(url: &str) {
 }
 
 fn main() {
-    let (host, port, no_open) = parse_args();
+    let (host, port, no_open, workspace_arg) = parse_args();
+    let workspace = match workspace_arg {
+        Some(path) => match workspace::canonical_root(&path) {
+            Ok(root) => Some(root),
+            Err(err) => {
+                eprintln!("Workspace error: {err}");
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
     let ollama_base = env::var("OLLAMA_HOST")
         .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
     let ollama_base = ollama_base.trim();
@@ -921,6 +990,7 @@ fn main() {
         ollama_base: ollama_base.clone(),
         setup: setup.clone(),
         compute: Compute::from_environment(),
+        workspace: Arc::new(RwLock::new(workspace)),
     };
     let app = build_router(state);
 
@@ -1021,7 +1091,7 @@ mod tests {
                 };
                 let seen = Arc::clone(&seen_clone);
                 tokio::spawn(async move {
-                    let mut buf = vec![0u8; 8192];
+                    let mut buf = vec![0u8; 65536];
                     let n = stream.read(&mut buf).await.unwrap_or(0);
                     let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
                     seen.lock().unwrap().push(req_text.clone());
@@ -1067,6 +1137,14 @@ mod tests {
                                 json!({}),
                                 "The tool result was received.",
                             )
+                        } else if req_text.contains("\"model\":\"file-model\"") {
+                            mock_agent_reply(
+                                "file-model",
+                                req_text.contains("\"role\":\"tool\""),
+                                "read_file",
+                                json!({ "path": "hello.txt" }),
+                                "I read the file.",
+                            )
                         } else if req_text.contains("\"model\":\"loop-model\"") {
                             mock_agent_reply(
                                 "loop-model",
@@ -1110,6 +1188,7 @@ mod tests {
             ollama_base,
             setup: None,
             compute: Compute::default(),
+            workspace: Arc::new(RwLock::new(None)),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1309,6 +1388,99 @@ mod tests {
                 .contains("Unknown tool 'does_not_exist'")
         );
         assert_eq!(events.last().unwrap()["reason"], "stop");
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn workspace_endpoint_controls_file_tools() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join("hello.txt"), "hello world\nsecond line\n").unwrap();
+        let (ollama_addr, seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) = spawn_app(format!("http://{ollama_addr}")).await;
+        let client = reqwest::Client::new();
+
+        // No workspace yet.
+        let initial: Value = client
+            .get(format!("http://{app_addr}/api/workspace"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(initial["workspace"].is_null());
+
+        // Bad folder is rejected.
+        let bad = client
+            .post(format!("http://{app_addr}/api/workspace"))
+            .json(&json!({ "path": "/definitely/not/a/workspace" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), 400);
+
+        // Select the folder; GET and health both report the canonical path.
+        let selected: Value = client
+            .post(format!("http://{app_addr}/api/workspace"))
+            .json(&json!({ "path": workspace.path() }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let canonical = workspace.path().canonicalize().unwrap();
+        assert_eq!(selected["workspace"], canonical.to_string_lossy().as_ref());
+
+        let health: Value = client
+            .get(format!("http://{app_addr}/api/health"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["workspace"], canonical.to_string_lossy().as_ref());
+
+        // Agent can now call read_file in that folder.
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "file-model",
+                "messages": [{"role": "user", "content": "read hello.txt"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let events = parse_events(&response.text().await.unwrap());
+        let tool_result = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result["name"], "read_file");
+        assert_eq!(tool_result["ok"], true);
+        assert!(tool_result["result"].as_str().unwrap().contains("1: hello world"));
+        assert_eq!(events.last().unwrap()["reason"], "stop");
+
+        let requests = seen_requests.lock().unwrap().clone();
+        assert!(requests.iter().any(|request| {
+            request.contains("\"name\":\"read_file\"") && request.contains("hello world")
+        }));
+
+        // Clearing the workspace removes file access.
+        let cleared: Value = client
+            .post(format!("http://{app_addr}/api/workspace"))
+            .json(&json!({ "path": "" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(cleared["workspace"].is_null());
 
         app_task.abort();
         ollama_task.abort();
