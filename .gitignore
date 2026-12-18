@@ -4,3 +4,5 @@ mobile/android/
 *.apk
 *.log
 .DS_Store
+
+.firebase/

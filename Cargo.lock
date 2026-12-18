@@ -81,6 +81,7 @@ version = "2.0.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "cc",
  "embed-resource",
  "globset",

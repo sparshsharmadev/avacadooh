@@ -101,6 +101,7 @@
         </div>
 
         <div class="topbar-right">
+          <button class="computer-kill hidden" id="computerKillBtn" type="button" title="Disable computer use and stop the current agent run">Kill PC control</button>
           <a class="models-nav-link" href="/models.html" title="Browse &amp; download local models">Models</a>
           <button class="icon-btn" id="themeToggleBtn" type="button" title="Switch Black / Beige" aria-label="Switch theme">
             <svg id="themeIconSun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -180,6 +181,17 @@
                   <button class="tune-pill" id="permAllowBtn" type="button" data-mode="allow">Allow</button>
                 </div>
               </div>
+
+              <div class="tune-row">
+                <div class="tune-row-text">
+                  <span class="tune-label">Computer use (experimental)</span>
+                  <span class="tune-sub" id="computerUseStatus">Off — screenshots and desktop input are disabled</span>
+                </div>
+                <button class="switch" id="computerUseSwitch" type="button" role="switch" aria-checked="false" aria-label="Enable experimental computer use">
+                  <span class="switch-knob"></span>
+                </button>
+              </div>
+              <span class="tune-sub warn">Wayland may block screenshots or input. Requires a vision model. Every action asks for approval unless permissions are set to Allow.</span>
 
               <div class="tune-actions">
                 <button class="tune-action" id="clearChatBtn" type="button">Clear chat</button>

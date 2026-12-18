@@ -7,6 +7,7 @@ description = "Fast local web chat UI in Rust for Gemma 3 1B and 4B models via O
 [dependencies]
 async-trait = "0.1"
 axum = "0.8"
+base64 = "0.22"
 globset = "0.4"
 regex = "1"
 ring = "0.17"

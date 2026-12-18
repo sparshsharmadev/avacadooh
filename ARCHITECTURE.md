@@ -1,6 +1,6 @@
 # Avacadooh Architecture
 
-This document describes the code as it exists today (version `2.0.0`, updated through Phase 6).
+This document describes the code as it exists today (version `2.0.0`, updated through Phase 7).
 It records what is implemented, not a design for future work.
 
 ## What the app is
@@ -38,6 +38,7 @@ local models (GGUF)
 | `src/file_tools.rs` | Jailed file tools (`read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`) |
 | `src/terminal.rs` | `run_command` terminal tool (workspace cwd, timeout, closed stdin, output caps) |
 | `src/permissions.rs` | Permission modes, pending approval requests, oneshot replies |
+| `src/computer.rs` | Experimental screenshot/mouse/keyboard/scroll tools and OS adapters |
 | `src/ollama.rs` | First-run Ollama install/start/stop manager |
 | `src/hardware.rs` | Rust wrapper over the C++ hardware probe + compute settings |
 | `native/hardware.cpp` | Reads RAM/VRAM (Linux `/proc`, Windows `GlobalMemoryStatusEx`/DXGI) |
@@ -56,10 +57,11 @@ local models (GGUF)
 
 ## Backend (Rust)
 
-### Startup (`src/main.rs:962`)
+### Startup (`src/main.rs:1055`)
 
-- Reads `HOST`/`PORT`/`OLLAMA_HOST`/`AVACADOOH_WORKSPACE`/`AVACADOOH_PERMISSIONS`
-  and `--host`/`--port`/`--no-open`/`--workspace`/`--permissions`.
+- Reads `HOST`/`PORT`/`OLLAMA_HOST`/`AVACADOOH_WORKSPACE`/`AVACADOOH_PERMISSIONS`/
+  `AVACADOOH_COMPUTER_USE` and
+  `--host`/`--port`/`--no-open`/`--workspace`/`--permissions`/`--computer-use`.
 - Builds a Tokio multi-thread runtime manually (needed because the desktop event
   loop is not async).
 - Binds `host:port`. If the port is busy it first checks whether an Avacadooh with
@@ -68,23 +70,28 @@ local models (GGUF)
 - Canonicalizes `--workspace`/`AVACADOOH_WORKSPACE` if given (exits with an error
   when the folder is invalid), and parses the permission mode (default `ask`,
   invalid values exit with an error).
-- Creates `AppState { client, ollama_base, setup, compute, workspace, permissions }`
-  where `workspace` is `Arc<RwLock<Option<PathBuf>>>` and `permissions` is an
-  `Arc<PermissionBroker>`.
+- Creates `AppState { client, ollama_base, setup, compute, workspace, permissions,
+  computer, computer_allowed }`, where `workspace` is
+  `Arc<RwLock<Option<PathBuf>>>`, `permissions` is an `Arc<PermissionBroker>`, and
+  `computer` is an `Arc<ComputerUse>`. `computer_allowed` records whether the
+  process started with `--computer-use`; the web API may turn the feature off but
+  cannot turn it on when that flag is absent.
 
-### Routes (`build_router`, `src/main.rs:791`)
+### Routes (`build_router`, `src/main.rs:867`)
 
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/`, `/models`, `/models.html` | Embedded HTML |
 | GET | `/app.js`, `/models.js`, `/model-client.js`, `/browser-ai.js`, `/styles.css` | Embedded assets, `no-cache` |
 | GET | `/avacadooh-neuron.png`, `/favicon.png`, `/favicon.ico` | Embedded images |
-| GET | `/api/health` | Reachability, model list, loaded models, hardware, setup status, workspace, permission mode |
+| GET | `/api/health` | Reachability, model list, loaded models, hardware, setup status, workspace, permission mode, computer-use state |
 | GET | `/api/workspace` | Current workspace path (`null` when none selected) |
 | POST | `/api/workspace` | Select a folder (`{ "path": "..." }`); empty/null clears it |
 | GET | `/api/permissions` | Current permission mode |
 | POST | `/api/permissions` | Set mode (`{ "mode": "read-only" \| "ask" \| "allow" }`) |
 | POST | `/api/permissions/respond` | Answer a pending request (`{ "id": "...", "approved": true/false }`) |
+| GET | `/api/computer-use` | Current desktop-control flag |
+| POST | `/api/computer-use` | Toggle desktop control (`{ "enabled": true/false }`); enabling is refused unless the server started with `--computer-use` |
 | POST | `/api/unload` | Unload one model, or all when body is empty |
 | POST | `/api/load` | Preload a model (`keep_alive: 5m`) after unloading others |
 | POST | `/api/pull` | Proxy Ollama model download, streamed |
@@ -113,15 +120,22 @@ hosted page and Android app can reach a LAN server.
   `system`, `user`, `assistant`, `tool` (tool messages need `tool_name`).
   `max_steps` defaults to 8 and is clamped to 1..16.
 - Tools implement the async `Tool` trait (`name`, `description`, `parameters`
-  JSON schema, `execute`). `ToolRegistry::builtin()` exposes `current_time`;
-  `ToolRegistry::for_workspace(...)` adds the six file tools and `run_command`
-  only when a workspace folder is selected. Tool definitions are sent in Ollama's
-  `tools` format.
+  JSON schema, `execute`, and optional `execute_with_images`). `ToolRegistry::builtin()`
+  exposes `current_time`; `ToolRegistry::for_workspace(...)` adds the six file
+  tools and `run_command` only when a workspace folder is selected;
+  `with_computer(...)` adds the six desktop tools only when the flag is on and
+  the selected model advertises vision support. Tool definitions are sent in
+  Ollama's `tools` format.
 - Each step calls Ollama `/api/chat` with `stream: true`, accumulates assistant
   text and `message.tool_calls`, and streams assistant text as it arrives. When
   tool calls are returned, the assistant message is appended to history, each
   tool runs, and a `{role:"tool", content, tool_name}` message is appended.
   The loop repeats until the model answers without tool calls or hits max steps.
+- Tool output is `{ text, images }`. Screenshot images are sent to the UI as an
+  optional `screenshot` base64 field on `tool_result` and injected into history
+  as a compact `user` message after the tool results. This works around Ollama
+  silently dropping images on `role: "tool"` messages. At most two screenshots
+  are kept per turn.
 - Tools can opt into permission checks by returning `true` from
   `Tool::requires_permission` (`write_file`, `edit_file`, `run_command`).
   Read-only tools run directly.
@@ -139,9 +153,9 @@ hosted page and Android app can reach a LAN server.
   `num_ctx` budget (at most 16,000 characters, marked with `[output truncated]`).
   Malformed Ollama JSON or HTTP failures end the run with an `error` event.
 - Event lines are JSON with `type`: `start`, `assistant`, `tool_call`,
-  `permission_request`, `tool_result`, `done` (with `reason` + `stats`), or
-  `error`. The event stream is NDJSON like `/api/chat`; `static/app.js` consumes
-  it when agent mode is enabled for a chat.
+  `permission_request`, `tool_result` (optionally with `screenshot`), `done`
+  (with `reason` + `stats`), or `error`. The event stream is NDJSON like
+  `/api/chat`; `static/app.js` consumes it when agent mode is enabled for a chat.
 
 ### Context and project instructions (`src/context.rs`)
 
@@ -195,6 +209,27 @@ hosted page and Android app can reach a LAN server.
   reach the server (CORS is `*`) can change the mode or answer requests. There is
   no per-tool "remember" yet.
 
+### Computer use (`src/computer.rs`)
+
+- Off by default. Start with `--computer-use` or
+  `AVACADOOH_COMPUTER_USE=1` (`1`/`true`/`yes`/`on`) to allow it. The API can
+  then toggle it at runtime, and the UI exposes a red **Kill PC control** button
+  that disables the flag and aborts the active agent run.
+- Registered only when the flag is enabled and `/api/tags` marks the selected
+  model as vision-capable. Without vision the agent cannot see screenshots, so
+  the tools are withheld rather than returning blind actions.
+- Tools: `screenshot`, `mouse_move`, `mouse_click`, `type_text`, `key_press`,
+  `scroll`. All are permission-gated. Coordinates are absolute screen pixels and
+  are validated before use; typing is capped at 2,000 characters, key names at
+  64 characters, and scrolling at ±20 steps.
+- Linux shells out to `grim` / `gnome-screenshot` / `spectacle` / ImageMagick
+  `import` for capture, and `ydotool` / `xdotool` / `wtype` for input. Windows
+  uses PowerShell with `System.Drawing` and `SendKeys`. Commands time out after
+  15 seconds.
+- Wayland is the main limitation: `grim` may need a portal prompt, GNOME may
+  block virtual keyboards, and `ydotool` needs its daemon and `/dev/uinput`
+  access. The tools return actionable errors instead of claiming success.
+
 ### Terminal tool (`src/terminal.rs`)
 
 - `run_command({ command, cwd?, timeout_secs? })` runs one shell command through
@@ -233,7 +268,7 @@ hosted page and Android app can reach a LAN server.
 
 - `tao` window + `wry` webview, 1120x760, minimum 420x520, app icon from PNG.
 - The axum server runs on a background task; closing the window stops the managed
-  Ollama process and exits (`run_desktop_window`, `src/main.rs:843`).
+  Ollama process and exits (`run_desktop_window`, `src/main.rs:1005`).
 - Linux needs GTK3 + WebKitGTK; Windows uses the installed WebView2 runtime.
 - Without the feature the binary just opens the system browser in `--app` mode.
 
@@ -267,13 +302,17 @@ Both pages are plain HTML/CSS/JS with no build step. Scripts are loaded in order
   calls appear as in-turn cards with arguments, status, and collapsible output;
   permission requests become Allow/Deny cards that POST
   `/api/permissions/respond`. Events and results are persisted on the assistant
-  message (`agentItems`) so cards survive reload/export. Images are disabled in
-  agent mode for now.
+  message (`agentItems`) so cards survive reload/export. Screenshot previews are
+  kept in memory but stripped from `localStorage`. User image attachments are
+  still limited to the designated vision model.
 - **Workspace and permissions UI**: the Settings popover exposes a server-side
   workspace path input (POST `/api/workspace`, reflected by `/api/health`), plus
   read/ask/allow permission pills (POST `/api/permissions`). The active
   workspace basename is shown next to the Agent toggle. Agent controls are
   disabled when the detected backend is plain Ollama or the browser fallback.
+- **Computer-use UI**: Settings shows an experimental switch and support text;
+  the top bar shows a red kill button while the feature is on. Both follow
+  `/api/health`, and enabling requires a vision model plus confirmation.
 
 ### Models page (`models.js`)
 
@@ -298,10 +337,10 @@ server URL field.
 
 - `cargo run --release --features desktop` builds the desktop app; plain
   `cargo run --release` serves the browser UI.
-- `cargo test` runs 47 tests: option/validation logic, agent-loop unit tests,
-  workspace path-jail, file-tool, terminal, and permission unit tests, plus
-  end-to-end tests against a mock Ollama server built from a raw `TcpListener`
-  (no HTTP crate).
+- `cargo test` runs 55 tests: option/validation logic, agent-loop unit tests,
+  workspace path-jail, file-tool, terminal, permission, and computer-use unit
+  tests, plus end-to-end tests against a mock Ollama server built from a raw
+  `TcpListener` (no HTTP crate).
 - CI (`release.yml`) builds Linux (needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`)
   and Windows bundles, runs `cargo test`, then `native/check_model_flow.py`, which
   installs Ollama into a temp dir, pulls `qwen2.5:0.5b`, and completes one chat.
@@ -319,7 +358,14 @@ server URL field.
   per-tool "always allow", and the permission API is not authenticated. Pending
   approvals are live-only (not restored after reload). On timeout only the direct
   shell child is killed; processes it spawned may survive.
-- Agent mode does not accept image attachments yet.
+- Computer use is experimental and unauthenticated like the rest of the API, so
+  only start it with `--computer-use` on a trusted machine/network. Every action
+  prompts unless the permission mode is `allow`; the kill switch is live-only.
+  Wayland support depends on the compositor, portal, and installed utilities.
+  There is no native screen-coordinate scaling correction for every display
+  setup.
+- Agent mode only forwards user image attachments to the designated vision model;
+  computer screenshots follow the separate injection path described above.
 - `AGENTS.md` is loaded only from the workspace root; nested/subdirectory
   instruction files are not discovered. Context management is heuristic trimming,
   not model-generated summarization, and the token estimate can under- or
@@ -332,6 +378,6 @@ server URL field.
 - No server-side conversation storage; everything lives in browser `localStorage`.
 - No config file and no provider abstraction: Ollama is the only real backend
   (WebLLM is a browser fallback, not an HTTP provider).
-- `src/main.rs` is ~1,500 lines and mixes routing, proxy logic, desktop startup,
+- `src/main.rs` is ~1,800 lines and mixes routing, proxy logic, desktop startup,
   and tests; new features will need modules.
 - No Docker/CI lint step, and no tests for the frontend.

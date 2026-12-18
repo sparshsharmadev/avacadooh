@@ -12,6 +12,7 @@ A local AI workbench that pairs a **Rust** server with a **C++** hardware detect
 - **Universal Local Model Discovery:** Automatically queries Ollama (`/api/tags` and `/api/ps`) to list every installed model with size, parameter count, quantization, and vision capability.
 - **RAM-Safe Auto-Unload:** Automatically unloads inactive models (`keep_alive: 0`) when switching so 8 GB and 16 GB laptops don't hit SSD swap.
 - **Vision & File Attachments:** Paste, attach, or drag-and-drop images when using multimodal models (`gemma3:4b+`, `llava`, `moondream`, `qwen2.5vl`, `llama3.2-vision`).
+- **Experimental Computer Use (opt-in):** With `--computer-use`, a vision model can take screenshots and control the mouse, keyboard, and scroll wheel after you approve each action. A red **Kill PC control** button turns it off immediately.
 - **Minimal Dual-Theme UI:** Pure Black (`#000000`) and Warm Beige (`#eae2d0`) themes, `⌘K` / `Ctrl+K` command palette, conversation search, pinning, renaming, JSON/Markdown export, and live `tok/s` telemetry.
 - **Embedded Desktop Interface:** The chat interface is bundled with the Windows and Linux desktop builds.
 
@@ -62,6 +63,7 @@ cargo run --release --features desktop
 | `AVACADOOH_NO_AUTO_OLLAMA` | Unset | Set to disable automatic Ollama setup and startup |
 | `AVACADOOH_COMPUTE` | Automatic | Set to `cpu` to run Avacadooh model requests on the CPU |
 | `AVACADOOH_NUM_THREADS` | Automatic | Limit the model's CPU threads, up to the threads available to the app |
+| `AVACADOOH_COMPUTER_USE` | Unset | Set to `1` to allow the experimental desktop-control tools (same as `--computer-use`) |
 
 Avacadooh reads system memory and graphics information through native C++ code. Ollama uses the installed OS drivers for acceleration. Hardware diagnostics and the chosen compute mode are available from `/api/health`.
 
@@ -69,6 +71,14 @@ Example:
 ```bash
 HOST=0.0.0.0 PORT=7860 OLLAMA_HOST=http://127.0.0.1:11434 ./target/release/avacadooh
 ```
+
+### Experimental Computer Use
+
+Computer use is off by default and requires a vision-capable model. Start the server with `--computer-use` (or `AVACADOOH_COMPUTER_USE=1`), enable it in Settings, and confirm the warning. The agent can then capture the screen, move/click the mouse, type text, press keys, and scroll.
+
+Every action asks for approval unless the permission mode is set to **Allow**. Use the red **Kill PC control** button to disable the feature and stop the current run. The API has no authentication, so only enable this on a machine and network you trust.
+
+Linux support depends on the session and installed tools. On Wayland, screenshots may need a portal prompt, GNOME may block synthetic input, and `ydotool` needs its daemon and `/dev/uinput` access. Windows uses PowerShell. Actions return an error when the platform refuses them.
 
 ---
 

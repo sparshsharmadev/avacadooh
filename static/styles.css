@@ -2255,6 +2255,17 @@ html[data-theme="beige"] .tool-card.failed .agent-card-status {
   overflow-wrap: anywhere;
 }
 
+.agent-card-shot {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  object-fit: contain;
+}
+
 .agent-card-output {
   margin-top: 8px;
   color: var(--ink-soft);
@@ -2498,6 +2509,28 @@ html[data-theme="beige"] .permission-note.warn {
   .circle-stop {
     transform: none;
   }
+}
+
+.computer-kill {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--cherry-edge);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--cherry-glow) 16%, var(--surface));
+  color: var(--cherry-edge);
+  font: 700 0.76rem var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.computer-kill:hover {
+  background: color-mix(in srgb, var(--cherry-glow) 28%, var(--surface));
+}
+
+html[data-theme="beige"] .computer-kill {
+  color: var(--cherry-deep);
 }
 
 .models-nav-link {

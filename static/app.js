@@ -32,6 +32,8 @@
   let attachmentReads = 0;
   let permissionMode = "ask";
   let workspacePath = "";
+  let computerUseEnabled = false;
+  let computerUseAllowed = false;
   const drafts = new Map();
   let toastTimer = null;
   let closePromptEditor = null;
@@ -90,6 +92,9 @@
     visionIndicator: document.getElementById("visionIndicator"),
     agentToggleBtn: document.getElementById("agentToggleBtn"),
     workspaceIndicator: document.getElementById("workspaceIndicator"),
+    computerKillBtn: document.getElementById("computerKillBtn"),
+    computerUseSwitch: document.getElementById("computerUseSwitch"),
+    computerUseStatus: document.getElementById("computerUseStatus"),
     systemPrompt: document.getElementById("systemPrompt"),
     serverUrlInput: document.getElementById("serverUrlInput"),
     workspaceInput: document.getElementById("workspaceInput"),
@@ -189,6 +194,21 @@
       button.classList.toggle("active", button.dataset.mode === permissionMode);
       button.disabled = Boolean(activeController) || !supported;
     }
+
+    const vision = Boolean(modelCatalog[chat.model]?.supports_vision);
+    els.computerUseSwitch.setAttribute("aria-checked", String(computerUseEnabled));
+    els.computerUseSwitch.disabled = Boolean(activeController) || !supported || !computerUseAllowed;
+    els.computerKillBtn.classList.toggle("hidden", !computerUseEnabled || !supported);
+    els.computerUseStatus.classList.toggle("warn", computerUseEnabled && !vision);
+    els.computerUseStatus.textContent = !supported
+      ? "Needs the Avacadooh server"
+      : !computerUseAllowed
+        ? "Off — restart Avacadooh with --computer-use to allow it"
+        : computerUseEnabled
+          ? (vision
+            ? "On — every action asks for approval unless permissions are Allow"
+            : "On — choose a vision model so the agent can see screenshots")
+          : "Off — screenshots and desktop input are disabled";
   }
 
   function setAgentMode(enabled) {
@@ -238,6 +258,43 @@
       showToast(err.message || "Could not set workspace");
     } finally {
       updateModelUI();
+    }
+  }
+
+  async function setComputerUse(enabled, fromKill = false) {
+    if (!agentSupported()) {
+      showToast("Computer use needs the Avacadooh server");
+      return;
+    }
+    if (enabled && !computerUseAllowed) {
+      showToast("Restart Avacadooh with --computer-use to allow it");
+      return;
+    }
+    if (enabled && activeController) {
+      showToast("Stop the current run before enabling computer use");
+      return;
+    }
+    if (enabled && !modelCatalog[getActiveChat().model]?.supports_vision) {
+      showToast("Choose a vision model before enabling computer use");
+      return;
+    }
+    if (enabled && !window.confirm(
+      "Enable experimental computer use? The agent can take screenshots and control the mouse and keyboard after you approve each action. Wayland may block some actions. Use the red kill switch to turn it off immediately."
+    )) return;
+    try {
+      const res = await fetch(`${getApiBase()}/api/computer-use`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      computerUseEnabled = data.enabled === true;
+      showToast(fromKill ? "Computer use killed" : `Computer use ${computerUseEnabled ? "on" : "off"}`);
+    } catch (err) {
+      showToast(err.message || "Could not change computer use");
+    } finally {
+      updateAgentUI();
     }
   }
 
@@ -395,7 +452,9 @@
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      // Screenshot previews are useful live but too large for localStorage.
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state, (key, value) =>
+        key === "screenshot" ? undefined : value));
     } catch {
       // Ignore quota exceeded.
     }
@@ -998,6 +1057,18 @@
     if (name === "run_command") {
       text = String(args.command || "");
       if (args.timeout_secs) text += `  (${args.timeout_secs}s timeout)`;
+    } else if (name === "screenshot") {
+      text = "full screen";
+    } else if (name === "mouse_move" || name === "mouse_click") {
+      text = `(${args.x}, ${args.y})`;
+      if (name === "mouse_click") text += ` ${args.button || "left"} click`;
+      if (args.count && args.count !== 1) text += ` ×${args.count}`;
+    } else if (name === "type_text") {
+      text = `"${String(args.text || "")}"`;
+    } else if (name === "key_press") {
+      text = String(args.keys || "");
+    } else if (name === "scroll") {
+      text = `${args.amount ?? 3} step(s)`;
     } else if (name === "glob") {
       text = `${args.pattern || "*"} in ${args.path || "."}`;
     } else if (name === "grep") {
@@ -1037,6 +1108,15 @@
     summary.className = "agent-card-args";
     summary.textContent = summaryText || "No arguments";
     card.append(head, summary);
+
+    if (typeof item.screenshot === "string" && /^[A-Za-z0-9+/=]+$/.test(item.screenshot)) {
+      const shot = document.createElement("img");
+      shot.className = "agent-card-shot";
+      shot.src = `data:image/png;base64,${item.screenshot}`;
+      shot.alt = "Screenshot seen by the agent";
+      shot.loading = "lazy";
+      card.appendChild(shot);
+    }
 
     if (item.result) {
       const details = document.createElement("details");
@@ -1627,6 +1707,8 @@
       if (["read-only", "ask", "allow"].includes(data.permission_mode)) {
         permissionMode = data.permission_mode;
       }
+      computerUseEnabled = data.computer_use === true;
+      computerUseAllowed = data.computer_use_allowed === true;
       connection = data.ollama_reachable ? "online" : "offline";
       clearTimeout(setupPollTimer);
       if (connection === "offline" && (setupInProgress || (managedOllama && downloadState.size))) {
@@ -1649,6 +1731,8 @@
       managedOllama = false;
       setupInProgress = false;
       modelCatalog = {};
+      computerUseEnabled = false;
+      computerUseAllowed = false;
     }
 
     const online = connection === "online";
@@ -2080,6 +2164,7 @@
               tool.status = event.ok ? "ok" : "failed";
               tool.result = event.result || "";
               tool.truncated = Boolean(event.truncated);
+              tool.screenshot = typeof event.screenshot === "string" ? event.screenshot : "";
             }
             setPhase("Thinking…");
             updateActivity();
@@ -2414,6 +2499,12 @@
   els.permissionPills.addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
     if (button) setPermissionMode(button.dataset.mode);
+  });
+
+  els.computerUseSwitch.addEventListener("click", () => setComputerUse(!computerUseEnabled));
+  els.computerKillBtn.addEventListener("click", () => {
+    if (activeController) activeController.abort();
+    setComputerUse(false, true);
   });
 
   els.attachBtn.addEventListener("click", () => els.imageInput.click());

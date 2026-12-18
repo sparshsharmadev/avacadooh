@@ -29,6 +29,7 @@ use tokio::sync::RwLock;
 use tokio_stream::wrappers::ReceiverStream;
 
 mod agent;
+mod computer;
 mod context;
 mod file_tools;
 mod hardware;
@@ -37,6 +38,7 @@ mod permissions;
 mod terminal;
 mod workspace;
 use agent::{AgentRequest, ToolRegistry};
+use computer::ComputerUse;
 use hardware::{Compute, HardwareInfo};
 use ollama::OllamaSetup;
 use permissions::{PermissionBroker, PermissionMode};
@@ -82,6 +84,11 @@ struct AppState {
     workspace: Arc<RwLock<Option<PathBuf>>>,
     /// Permission mode plus requests waiting for an answer.
     permissions: Arc<PermissionBroker>,
+    /// Experimental desktop control. Off unless explicitly enabled.
+    computer: Arc<ComputerUse>,
+    /// The process was started with --computer-use / AVACADOOH_COMPUTER_USE.
+    /// The web API may turn the feature off, but never on, when this is false.
+    computer_allowed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +131,11 @@ struct PermissionModeRequest {
 struct PermissionDecisionRequest {
     id: String,
     approved: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ComputerUseRequest {
+    enabled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -368,6 +380,29 @@ async fn fetch_loaded_models(client: &reqwest::Client, ollama_base: &str) -> Vec
     }
 }
 
+async fn model_supports_vision(
+    client: &reqwest::Client,
+    ollama_base: &str,
+    model_id: &str,
+) -> bool {
+    fetch_installed_models(client, ollama_base)
+        .await
+        .1
+        .iter()
+        .find(|item| {
+            item.name
+                .as_deref()
+                .is_some_and(|name| same_model_id(name, model_id))
+        })
+        .is_some_and(|item| infer_vision_support(item.name.as_deref().unwrap_or(""), &item.details))
+}
+
+fn same_model_id(a: &str, b: &str) -> bool {
+    a == b
+        || a.strip_suffix(":latest") == Some(b)
+        || b.strip_suffix(":latest") == Some(a)
+}
+
 async fn unload_model(client: &reqwest::Client, ollama_base: &str, model_id: &str) {
     let url = format!("{ollama_base}/api/generate");
     let _ = client
@@ -468,6 +503,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "managed_ollama": state.setup.is_some(),
         "workspace": workspace,
         "permission_mode": state.permissions.mode().await.as_str(),
+        "computer_use": state.computer.enabled(),
+        "computer_use_allowed": state.computer_allowed,
     }))
 }
 
@@ -516,6 +553,24 @@ async fn set_permissions_handler(
         }
         Err(err) => json_error(StatusCode::BAD_REQUEST, err),
     }
+}
+
+async fn get_computer_use_handler(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "enabled": state.computer.enabled() }))
+}
+
+async fn set_computer_use_handler(
+    State(state): State<AppState>,
+    Json(req): Json<ComputerUseRequest>,
+) -> Response {
+    if req.enabled && !state.computer_allowed {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Computer use is off for this server. Start Avacadooh with --computer-use or AVACADOOH_COMPUTER_USE=1 to allow it.",
+        );
+    }
+    state.computer.set_enabled(req.enabled);
+    Json(json!({ "enabled": state.computer.enabled() })).into_response()
 }
 
 async fn permission_decision_handler(
@@ -723,7 +778,16 @@ async fn agent_handler(
 
     let options = build_tuned_options(req.options.as_ref(), state.compute);
     let workspace = state.workspace.read().await.clone();
-    let tools = ToolRegistry::for_workspace(workspace.clone());
+    let mut tools = ToolRegistry::for_workspace(workspace.clone());
+    if state.computer.enabled() {
+        if model_supports_vision(&state.client, &state.ollama_base, &model_id).await {
+            tools = tools.with_computer(state.computer.clone());
+        } else {
+            eprintln!(
+                "Computer use is on, but {model_id} does not support vision; desktop tools are disabled for this run."
+            );
+        }
+    }
     let context_tokens = context::context_tokens_from_options(&options);
     let agents_limit = context::agents_md_char_limit(context_tokens, tools.definition_tokens());
     let project_instructions =
@@ -830,6 +894,10 @@ fn build_router(state: AppState) -> Router {
             "/api/permissions/respond",
             post(permission_decision_handler),
         )
+        .route(
+            "/api/computer-use",
+            get(get_computer_use_handler).post(set_computer_use_handler),
+        )
         .route("/api/unload", post(unload_handler))
         .route("/api/pull", post(pull_handler))
         .route("/api/load", post(load_handler))
@@ -845,7 +913,16 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn parse_args() -> (String, u16, bool, Option<String>, Option<String>) {
+fn env_flag(name: &str) -> bool {
+    env::var(name).is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+fn parse_args() -> (String, u16, bool, Option<String>, Option<String>, bool) {
     let mut host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut port: u16 = env::var("PORT")
         .ok()
@@ -858,6 +935,7 @@ fn parse_args() -> (String, u16, bool, Option<String>, Option<String>) {
     let mut permission_mode = env::var("AVACADOOH_PERMISSIONS")
         .ok()
         .filter(|mode| !mode.trim().is_empty());
+    let mut computer_use = env_flag("AVACADOOH_COMPUTER_USE");
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -887,10 +965,13 @@ fn parse_args() -> (String, u16, bool, Option<String>, Option<String>) {
                     permission_mode = Some(val);
                 }
             }
+            "--computer-use" => {
+                computer_use = true;
+            }
             _ => {}
         }
     }
-    (host, port, no_open, workspace, permission_mode)
+    (host, port, no_open, workspace, permission_mode, computer_use)
 }
 
 #[cfg(not(feature = "desktop"))]
@@ -972,7 +1053,7 @@ fn run_desktop_window(url: &str) {
 }
 
 fn main() {
-    let (host, port, no_open, workspace_arg, permission_mode_arg) = parse_args();
+    let (host, port, no_open, workspace_arg, permission_mode_arg, computer_use) = parse_args();
     let permission_mode = match permission_mode_arg {
         Some(raw) => match PermissionMode::parse(&raw) {
             Ok(mode) => mode,
@@ -1083,6 +1164,8 @@ fn main() {
         compute: Compute::from_environment(),
         workspace: Arc::new(RwLock::new(workspace)),
         permissions: Arc::new(PermissionBroker::new(permission_mode)),
+        computer: Arc::new(ComputerUse::new(computer_use)),
+        computer_allowed: computer_use,
     };
     let app = build_router(state);
 
@@ -1283,6 +1366,14 @@ mod tests {
     }
 
     async fn spawn_app(ollama_base: String) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        spawn_app_with_computer(ollama_base, false, false).await
+    }
+
+    async fn spawn_app_with_computer(
+        ollama_base: String,
+        computer_use: bool,
+        computer_allowed: bool,
+    ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
         let state = AppState {
             client: reqwest::Client::new(),
             ollama_base,
@@ -1290,6 +1381,8 @@ mod tests {
             compute: Compute::default(),
             workspace: Arc::new(RwLock::new(None)),
             permissions: Arc::new(PermissionBroker::new(PermissionMode::Ask)),
+            computer: Arc::new(ComputerUse::new(computer_use)),
+            computer_allowed,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1532,6 +1625,130 @@ mod tests {
         }));
 
         app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn computer_use_endpoint_toggles_the_flag() {
+        let (ollama_addr, _seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) =
+            spawn_app_with_computer(format!("http://{ollama_addr}"), false, true).await;
+        let client = reqwest::Client::new();
+
+        let before: Value = client
+            .get(format!("http://{app_addr}/api/computer-use"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(before["enabled"], false);
+
+        let enabled: Value = client
+            .post(format!("http://{app_addr}/api/computer-use"))
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(enabled["enabled"], true);
+
+        let health: Value = client
+            .get(format!("http://{app_addr}/api/health"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["computer_use"], true);
+
+        app_task.abort();
+        ollama_task.abort();
+    }
+
+    #[tokio::test]
+    async fn computer_use_cannot_be_enabled_from_the_web_without_the_flag() {
+        let (app_addr, app_task) =
+            spawn_app_with_computer("http://127.0.0.1:1".to_string(), false, false).await;
+        let client = reqwest::Client::new();
+
+        let response = client
+            .post(format!("http://{app_addr}/api/computer-use"))
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body: Value = response.json().await.unwrap();
+        assert!(body["error"].as_str().unwrap().contains("--computer-use"));
+
+        let health: Value = client
+            .get(format!("http://{app_addr}/api/health"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["computer_use"], false);
+        assert_eq!(health["computer_use_allowed"], false);
+
+        app_task.abort();
+    }
+
+    #[tokio::test]
+    async fn computer_tools_need_the_flag_and_a_vision_model() {
+        let (ollama_addr, seen_requests, ollama_task) = spawn_mock_ollama().await;
+        let (app_addr, app_task) =
+            spawn_app_with_computer(format!("http://{ollama_addr}"), true, true).await;
+        let client = reqwest::Client::new();
+
+        let response = client
+            .post(format!("http://{app_addr}/api/agent"))
+            .json(&json!({
+                "model": "gemma3:4b-it-qat",
+                "messages": [{"role": "user", "content": "look at the screen"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let _ = response.text().await.unwrap();
+
+        let with_computer = seen_requests.lock().unwrap().clone();
+        assert!(with_computer.iter().any(|request| {
+            request.starts_with("POST /api/chat ")
+                && request.contains("\"name\":\"screenshot\"")
+                && request.contains("\"name\":\"mouse_move\"")
+        }));
+
+        // The same vision model gets no desktop tools when the flag is off.
+        seen_requests.lock().unwrap().clear();
+        let (plain_addr, plain_task) =
+            spawn_app_with_computer(format!("http://{ollama_addr}"), false, true).await;
+        let response = client
+            .post(format!("http://{plain_addr}/api/agent"))
+            .json(&json!({
+                "model": "gemma3:4b-it-qat",
+                "messages": [{"role": "user", "content": "look at the screen"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let _ = response.text().await.unwrap();
+        let without_computer = seen_requests.lock().unwrap().clone();
+        assert!(without_computer.iter().any(|request| {
+            request.starts_with("POST /api/chat ")
+                && !request.contains("\"name\":\"screenshot\"")
+        }));
+
+        app_task.abort();
+        plain_task.abort();
         ollama_task.abort();
     }
 

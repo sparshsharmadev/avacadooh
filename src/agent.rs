@@ -25,6 +25,10 @@ pub const MAX_ALLOWED_STEPS: u32 = 16;
 /// Hard stop for runaway model text so history cannot grow forever.
 const MAX_MODEL_TEXT_BYTES: usize = 1_000_000;
 
+/// Keep only the newest screenshots in a turn. Older screenshots are no longer
+/// useful and would otherwise crowd out conversation context.
+const MAX_SCREENSHOT_IMAGES: usize = 2;
+
 /// Kept short on purpose; the full agent prompt lands in a later phase.
 const AGENT_SYSTEM_PROMPT: &str = "\
 You are Avacadooh's local coding agent. You can call the provided tools.
@@ -139,6 +143,9 @@ pub enum AgentEvent {
         ok: bool,
         result: String,
         truncated: bool,
+        /// Base64 PNG preview for the UI. It is not persisted in chat history.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        screenshot: Option<String>,
     },
     Done {
         steps: u32,
@@ -159,6 +166,22 @@ pub struct AgentStats {
     pub tokens_per_second: Option<f64>,
 }
 
+/// Text plus optional base64 images returned by a tool.
+#[derive(Debug, Clone)]
+pub struct ToolOutput {
+    pub text: String,
+    pub images: Vec<String>,
+}
+
+impl ToolOutput {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
 /// A capability the model can ask the agent to run.
 #[async_trait]
 pub trait Tool: Send + Sync {
@@ -173,6 +196,12 @@ pub trait Tool: Send + Sync {
     }
     /// Return text on success, or a message the model can read and retry from.
     async fn execute(&self, arguments: Value) -> Result<String, String>;
+
+    /// Most tools only return text. Screenshot-style tools can attach images
+    /// that are sent to the model on the next turn.
+    async fn execute_with_images(&self, arguments: Value) -> Result<ToolOutput, String> {
+        self.execute(arguments).await.map(ToolOutput::text)
+    }
 }
 
 /// Holds the tools enabled for a request. A `Vec` is plenty for now.
@@ -196,6 +225,12 @@ impl ToolRegistry {
             registry.tools.push(crate::terminal::tool(root));
         }
         registry
+    }
+
+    /// Add optional experimental desktop-control tools.
+    pub fn with_computer(mut self, control: Arc<crate::computer::ComputerUse>) -> Self {
+        self.tools.extend(crate::computer::tools(control));
+        self
     }
 
     /// Approximate tokens used by the tool schemas in a request.
@@ -416,6 +451,7 @@ pub async fn run_agent(
             tool_name: None,
         });
 
+        let mut screenshot_images = Vec::new();
         for (index, call) in outcome.tool_calls.iter().enumerate() {
             let id = format!("call_{step}_{index}");
             let name = call.function.name.trim().to_string();
@@ -433,7 +469,7 @@ pub async fn run_agent(
                 return;
             }
 
-            let (ok, raw_result) = match authorize_tool(
+            let (ok, output) = match authorize_tool(
                 &tools,
                 &permissions,
                 &name,
@@ -445,10 +481,11 @@ pub async fn run_agent(
             {
                 Ok(()) => execute_tool(&tools, &name, &call.function.arguments).await,
                 Err(PermissionFailure::Disconnected) => return,
-                Err(PermissionFailure::Denied(message)) => (false, message),
+                Err(PermissionFailure::Denied(message)) => (false, ToolOutput::text(message)),
             };
-            let (result, truncated) = truncate_output(raw_result, tool_output_chars);
+            let (result, truncated) = truncate_output(output.text, tool_output_chars);
             let tool_name = history_tool_name(&name);
+            let screenshot = output.images.first().cloned();
             if !send_event(
                 &tx,
                 &AgentEvent::ToolResult {
@@ -458,6 +495,7 @@ pub async fn run_agent(
                     ok,
                     result: result.clone(),
                     truncated,
+                    screenshot,
                 },
             )
             .await
@@ -465,12 +503,30 @@ pub async fn run_agent(
                 return;
             }
 
+            // Ollama currently drops images attached to `role: "tool"`
+            // messages, so screenshots are injected as a compact user message
+            // after all tool results below.
+            screenshot_images.extend(output.images);
+            if screenshot_images.len() > MAX_SCREENSHOT_IMAGES {
+                let drop = screenshot_images.len() - MAX_SCREENSHOT_IMAGES;
+                screenshot_images.drain(..drop);
+            }
             history.push(AgentMessage {
                 role: "tool".to_string(),
                 content: result,
                 images: None,
                 tool_calls: None,
                 tool_name: Some(tool_name),
+            });
+        }
+
+        if !screenshot_images.is_empty() {
+            history.push(AgentMessage {
+                role: "user".to_string(),
+                content: "Screenshot(s) captured by the screenshot tool. Use the latest image to decide the next action. Mouse coordinates match screenshot pixels.".to_string(),
+                images: Some(screenshot_images),
+                tool_calls: None,
+                tool_name: None,
             });
         }
     }
@@ -666,23 +722,28 @@ impl AgentStats {
 }
 
 /// Run one tool, converting every failure into text the model can react to.
-async fn execute_tool(tools: &ToolRegistry, name: &str, arguments: &Value) -> (bool, String) {
+async fn execute_tool(tools: &ToolRegistry, name: &str, arguments: &Value) -> (bool, ToolOutput) {
     let Some(tool) = tools.get(name) else {
         let available = tools.names().join(", ");
         return (
             false,
-            format!("Unknown tool '{name}'. Available tools: {available}."),
+            ToolOutput::text(format!(
+                "Unknown tool '{name}'. Available tools: {available}."
+            )),
         );
     };
 
     let arguments = match normalize_arguments(arguments) {
         Ok(arguments) => arguments,
-        Err(message) => return (false, message),
+        Err(message) => return (false, ToolOutput::text(message)),
     };
 
-    match tool.execute(arguments).await {
+    match tool.execute_with_images(arguments).await {
         Ok(output) => (true, output),
-        Err(message) => (false, format!("Tool '{name}' failed: {message}")),
+        Err(message) => (
+            false,
+            ToolOutput::text(format!("Tool '{name}' failed: {message}")),
+        ),
     }
 }
 
@@ -820,10 +881,10 @@ mod tests {
     #[tokio::test]
     async fn unknown_tool_is_reported_as_a_result() {
         let tools = ToolRegistry::builtin();
-        let (ok, message) = execute_tool(&tools, "missing_tool", &json!({})).await;
+        let (ok, output) = execute_tool(&tools, "missing_tool", &json!({})).await;
         assert!(!ok);
-        assert!(message.contains("Unknown tool 'missing_tool'"));
-        assert!(message.contains("current_time"));
+        assert!(output.text.contains("Unknown tool 'missing_tool'"));
+        assert!(output.text.contains("current_time"));
     }
 
     #[tokio::test]
@@ -831,7 +892,7 @@ mod tests {
         let tools = ToolRegistry::builtin();
         let (ok, output) = execute_tool(&tools, "current_time", &json!({})).await;
         assert!(ok);
-        let parsed: Value = serde_json::from_str(&output).unwrap();
+        let parsed: Value = serde_json::from_str(&output.text).unwrap();
         assert!(parsed["unix_seconds"].as_u64().unwrap() > 0);
     }
 }
